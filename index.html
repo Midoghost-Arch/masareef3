@@ -5754,7 +5754,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------- الشات نفسه ---------- */
-  function chatTtsOn() { var v = gemGet(TTS_ON_LS); return v === '' ? true : v === '1'; }
+  function chatTtsOn() { var v = gemGet(TTS_ON_LS); return v === '1'; }   /* الصوت مقفول افتراضيًا — يتفتح بس بدوسة منه */
   function chatTtsSet(on) { gemSet(TTS_ON_LS, on ? '1' : '0'); }
   function chatAudio() {
     if (!TTS_AUDIO) { try { TTS_AUDIO = new Audio(); } catch (e) { TTS_AUDIO = null; } }
@@ -6088,13 +6088,6 @@ if ('serviceWorker' in navigator) {
       LS.setItem('masareef.tts.idx', JSON.stringify(idx));
     } catch (e) { }
   }
-  /* صوت ترجمة جوجل: بيرجع MP3 في ~٠.٢ ثانية، مجاني، ومش بياخد من كوتا جيميني */
-  function ttsTrURL(t) {
-    var q = String(t || '').replace(/\s+/g, ' ').trim();
-    if (q.length > 190) q = q.slice(0, 190);
-    if (!q) return '';
-    return 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ar&ttsspeed=1&q=' + encodeURIComponent(q);
-  }
   function ttsCanAsk() {
     var last = 0;
     try { last = Number(gemGet('masareef.tts.last') || 0) || 0; } catch (e) { last = 0; }
@@ -6226,11 +6219,6 @@ if ('serviceWorker' in navigator) {
     if (!item) { sayIndicator(false); if (convOn) { try { convAfterSpeak(); } catch (e) { } } return; }
     if (item.url) { sayPlay(item); return; }
     if (item.busy) return;
-    if (!item.gen) {                       /* ترجمة جوجل: الرابط جاهز على طول */
-      item.url = ttsTrURL(item.t);
-      if (item.url) { sayPlay(item); return; }
-      item.gen = 1;
-    }
     item.busy = 1;
     sayIndicator('wait');
     ttsChunkURL(item.t, function (u) {
@@ -6364,16 +6352,10 @@ if ('serviceWorker' in navigator) {
     var t = String(text || '').replace(/\s+/g, ' ').trim();
     if (!t) return;
     lastSpeakText = t;
-    if (!force && !chatTtsOn()) return;
+    if (!chatTtsOn()) return;      /* الصوت مقفول: الرد كتابة بس */
     sayQ = []; sayPlaying = false;
     var mode = modeOverride || voiceMode();
     if (mode !== 'google') { speakLocal(t); return; }   /* مفيش مفتاح: صوت الموبايل بس */
-    /* ترجمة جوجل: أسرع بكتير ومجاني — جيميني يبقى احتياطي لو فشلت */
-    sayQ = [{ t: t, url: '', gen: 0 }];
-    sayPlaying = false;
-    sayPump();
-    return;
-    /* eslint-disable no-unreachable */
     var ck = mode + '|' + t;
     var hit = ttsCacheGet(ck);
     if (hit) {
@@ -6587,8 +6569,7 @@ if ('serviceWorker' in navigator) {
     inp.value = '';
     chatUnlockAudio();          /* جوه نفس اللمسة — عشان المتصفح يسمح بالصوت بعد كده */
     sayReset();
-    autoSay = true;
-    setTimeout(function () { autoSay = false; }, 25000);   /* لو مفيش رد خالص */
+    autoSay = false;              /* الرد كتابة على الشاشة — مفيش نطق */
     chatPush('me', text, true);
     chatBusy(true);
     chatSending = true;
@@ -7490,7 +7471,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-61';
+  var APP_V = '2026-12-17-62';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -7568,9 +7549,9 @@ if ('serviceWorker' in navigator) {
     window.addEventListener('load', postHeight);
   }
   try {
-    if (!gemGet('masareef.tts.mig1')) {           /* مرة واحدة: الصوت يبقى مفتوح افتراضيًا */
-      gemSet('masareef.tts.mig1', '1');
-      if (gemGet(TTS_ON_LS) === '0') gemSet(TTS_ON_LS, '');
+    if (!gemGet('masareef.tts.off1')) {           /* مرة واحدة: الصوت يتقفل — الرد كتابة بس */
+      gemSet('masareef.tts.off1', '1');
+      gemSet(TTS_ON_LS, '0');
     }
     var lk0 = document.getElementById('lock');
     if (lk0) lk0.classList.remove('booting');
