@@ -2,6 +2,7 @@
 <html lang="ar-EG" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#00a86b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -6087,6 +6088,13 @@ if ('serviceWorker' in navigator) {
       LS.setItem('masareef.tts.idx', JSON.stringify(idx));
     } catch (e) { }
   }
+  /* صوت ترجمة جوجل: بيرجع MP3 في ~٠.٢ ثانية، مجاني، ومش بياخد من كوتا جيميني */
+  function ttsTrURL(t) {
+    var q = String(t || '').replace(/\s+/g, ' ').trim();
+    if (q.length > 190) q = q.slice(0, 190);
+    if (!q) return '';
+    return 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ar&ttsspeed=1&q=' + encodeURIComponent(q);
+  }
   function ttsCanAsk() {
     var last = 0;
     try { last = Number(gemGet('masareef.tts.last') || 0) || 0; } catch (e) { last = 0; }
@@ -6218,6 +6226,11 @@ if ('serviceWorker' in navigator) {
     if (!item) { sayIndicator(false); if (convOn) { try { convAfterSpeak(); } catch (e) { } } return; }
     if (item.url) { sayPlay(item); return; }
     if (item.busy) return;
+    if (!item.gen) {                       /* ترجمة جوجل: الرابط جاهز على طول */
+      item.url = ttsTrURL(item.t);
+      if (item.url) { sayPlay(item); return; }
+      item.gen = 1;
+    }
     item.busy = 1;
     sayIndicator('wait');
     ttsChunkURL(item.t, function (u) {
@@ -6227,6 +6240,17 @@ if ('serviceWorker' in navigator) {
       sayPump();
     });
   }
+  function sayFallback(item) {
+    try {
+      var a = chatAudio();
+      if (a) { a.onended = null; a.onerror = null; try { a.pause(); } catch (e) { } }
+    } catch (e) { }
+    sayPlaying = false;
+    if (item.wd) { clearTimeout(item.wd); item.wd = null; }
+    if (!item.gen) { item.gen = 1; item.url = ''; item.busy = 0; sayPump(); return; }   /* جرّب جيميني */
+    sayQ.shift();
+    sayPump();
+  }
   function sayPlay(item) {
     sayPlaying = true;
     sayIndicator('on');
@@ -6235,12 +6259,23 @@ if ('serviceWorker' in navigator) {
     try { a.pause(); } catch (e) { }
     try { a.volume = 1; } catch (e) { }
     a.src = item.url;
-    a.onended = function () { sayPlaying = false; sayQ.shift(); sayPump(); };
-    a.onerror = function () { sayPlaying = false; sayQ.shift(); sayPump(); };
+    a.onended = function () { if (item.wd) { clearTimeout(item.wd); item.wd = null; } sayPlaying = false; sayQ.shift(); sayPump(); };
+    a.onerror = function () { sayFallback(item); };
+    if (item.wd) { clearTimeout(item.wd); item.wd = null; }
+    item.wd = setTimeout(function () {
+      item.wd = null;
+      try {
+        if (sayPlaying && (a.paused || a.currentTime < 0.05)) sayFallback(item);
+      } catch (e) { }
+    }, 2000);
     var pr = a.play();
-    if (pr && pr.catch) pr.catch(function () { autoplayNote(); sayPlaying = false; sayQ.shift(); sayPump(); });
+    if (pr && pr.catch) pr.catch(function (err) {
+      var nm = String((err && err.name) || '');
+      if (nm === 'NotAllowedError') { autoplayNote(); sayPlaying = false; sayQ.shift(); sayPump(); return; }
+      sayFallback(item);                 /* مشكلة في المصدر: نجرب جيميني */
+    });
     var nx = sayQ[1];
-    if (nx && !nx.url && !nx.busy) {
+    if (nx && nx.gen && !nx.url && !nx.busy) {
       nx.busy = 1;
       ttsChunkURL(nx.t, function (u) { nx.busy = 0; nx.url = u || ''; });
     }
@@ -6333,6 +6368,12 @@ if ('serviceWorker' in navigator) {
     sayQ = []; sayPlaying = false;
     var mode = modeOverride || voiceMode();
     if (mode !== 'google') { speakLocal(t); return; }   /* مفيش مفتاح: صوت الموبايل بس */
+    /* ترجمة جوجل: أسرع بكتير ومجاني — جيميني يبقى احتياطي لو فشلت */
+    sayQ = [{ t: t, url: '', gen: 0 }];
+    sayPlaying = false;
+    sayPump();
+    return;
+    /* eslint-disable no-unreachable */
     var ck = mode + '|' + t;
     var hit = ttsCacheGet(ck);
     if (hit) {
@@ -7449,7 +7490,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-60';
+  var APP_V = '2026-12-17-61';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
