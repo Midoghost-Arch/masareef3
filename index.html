@@ -674,6 +674,9 @@ table.rt tfoot td{border-bottom:0;font-weight:700;padding-top:10px}
 #msChat .ch-logday{font-size:11.5px;color:var(--muted);font-weight:700;text-align:center;margin:6px 0 2px}
 #msChat .ch-spk{margin-top:6px;display:flex;align-items:center;gap:5px;background:none;border:0;padding:0;color:var(--green-d);font-size:12.5px;font-weight:700}
 #msChat .ch-spk svg{width:17px;height:17px}
+#msChat .ch-spk.pulse{animation:spkPulse 1s ease-in-out 4;background:#e6f7ee;border-radius:999px;padding:2px 8px}
+#msChat .ch-x.pulse{animation:spkPulse 1s ease-in-out 4}
+@keyframes spkPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18);box-shadow:0 0 0 4px rgba(0,168,107,.18)}}
 #msChat .ch-foot{
   flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:9px 12px calc(9px + env(safe-area-inset-bottom));
   background:#fff;border-top:1px solid var(--line);
@@ -5891,6 +5894,13 @@ if ('serviceWorker' in navigator) {
     if (autoNoteShown) return;
     autoNoteShown = 1;
     try { chatPush('bot', 'المتصفح رفض يشغّل الصوت لوحده. دوس 🔊 اللي تحت الرد مرة واحدة.', false); } catch (e) { }
+    try {
+      var sp = document.querySelectorAll('#chBody .ch-spk');
+      var last = sp[sp.length - 1];
+      if (last) { last.classList.add('pulse'); setTimeout(function () { try { last.classList.remove('pulse'); } catch (e) { } }, 4200); }
+      var tt = document.getElementById('chTts');
+      if (tt) { tt.classList.add('pulse'); setTimeout(function () { try { tt.classList.remove('pulse'); } catch (e) { } }, 4200); }
+    } catch (e) { }
   }
   function chatSpeak(text, force) {
     var t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -6792,7 +6802,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-32';
+  var APP_V = '2026-12-17-33';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
