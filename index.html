@@ -59,6 +59,8 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--ink)}
 .brand .mark svg{width:17px;height:17px}
 #verBadge{position:fixed;inset-inline-start:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 70px);z-index:55;font-size:10px;font-weight:700;color:#fff;background:rgba(6,40,28,.42);padding:2px 7px;border-radius:9px;pointer-events:none;opacity:.72;direction:ltr;letter-spacing:.3px}
 #msChat .ch-vbar{flex:0 0 auto;display:flex;align-items:center;gap:6px;justify-content:center;font-size:10.5px;font-weight:700;color:#4a5b53;background:#eef7f2;border-bottom:1px solid var(--line);padding:3px 8px;white-space:nowrap;overflow:hidden}
+#msChat .ch-say{display:none;color:var(--green-d);font-weight:800}
+#msChat .ch-say.on{display:inline}
 #msChat .ch-vbar.bad{color:#8a3b3b;background:#fdeeee;cursor:pointer;font-weight:800}
 #msChat .ch-vbar.bad:active{background:#fbdada}
 .lock-boot{margin:2px 0 10px;font-size:13px;color:var(--muted);display:none}
@@ -5801,7 +5803,8 @@ if ('serviceWorker' in navigator) {
     var vs = voiceStatus();
     var inner = '<span>v' + shortVer() + '</span><span>·</span>' +
       (vs.off && chatTtsOn() === false ? '<span>الصوت مقفول — دوس هنا للتشغيل</span>' : '<span>الصوت: ' + vs.txt + '</span>') +
-      '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>';
+      '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>' +
+      '<span class="ch-say" id="chSay">🔊 بيتكلم…</span>';
     return '<div class="ch-vbar' + (vs.off ? ' bad' : '') + '" id="chVBar"' + (vs.off ? ' role="button" aria-label="شغّل الصوت"' : '') + '>' + inner + '</div>';
   }
   function voiceBarPaint() {
@@ -5812,7 +5815,8 @@ if ('serviceWorker' in navigator) {
       el.className = 'ch-vbar' + (vs.off ? ' bad' : '');
       el.innerHTML = '<span>v' + shortVer() + '</span><span>·</span>' +
         (vs.off && chatTtsOn() === false ? '<span>الصوت مقفول — دوس هنا للتشغيل</span>' : '<span>الصوت: ' + vs.txt + '</span>') +
-        '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>';
+        '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>' +
+        '<span class="ch-say" id="chSay">🔊 بيتكلم…</span>';
       if (vs.off) { el.setAttribute('role', 'button'); } else { el.removeAttribute('role'); }
     } catch (e) { }
   }
@@ -5899,6 +5903,135 @@ if ('serviceWorker' in navigator) {
       if (cache) ttsCachePut(ck || t, b64, mime);
     } catch (e) { speakLocal(t); }
   }
+  /* ---------- طابور الكلام: بنقرا أول جملة أول ما تبقى جاهزة ---------- */
+  var sayQ = [], sayPlaying = false, sayFed = 0;
+  function sayIndicator(st) {
+    var el = document.getElementById('chSay');
+    if (!el) return;
+    if (!st) { el.classList.remove('on'); return; }
+    el.classList.add('on');
+    el.textContent = st === 'wait' ? '🔊 الصوت جاي…' : '🔊 بيتكلم…';
+  }
+  function sayReset() {
+    sayQ = []; sayPlaying = false; sayFed = 0; sayIndicator(false);
+    try { var a = chatAudio(); if (a) { a.onended = null; a.onerror = null; try { a.pause(); } catch (e) { } } } catch (e) { }
+  }
+  function saySplit(t) {
+    var out = [], buf = '', i, ch;
+    for (i = 0; i < t.length; i++) {
+      ch = t.charAt(i);
+      buf += ch;
+      if (/[.!?؟\n]/.test(ch) && buf.replace(/\s/g, '').length >= 12) { out.push(buf.trim()); buf = ''; }
+      else if (buf.length >= 150) { out.push(buf.trim()); buf = ''; }
+    }
+    return { done: out, rest: buf };
+  }
+  function sayFeed(full) {
+    if (!autoSay || !chatTtsOn() || !chatHasKey()) return;
+    var all = String(full || '');
+    if (all.length <= sayFed) return;
+    var part = all.slice(sayFed);
+    var sp = saySplit(part);
+    if (!sp.done.length) return;
+    sayFed = all.length - sp.rest.length;
+    for (var i = 0; i < sp.done.length; i++) { if (sp.done[i]) sayQ.push({ t: sp.done[i], url: '' }); }
+    sayPump();
+  }
+  function sayFinish(full) {
+    var all = String(full || '');
+    var rest = all.slice(Math.min(sayFed, all.length)).replace(/\s+/g, ' ').trim();
+    sayFed = 0;
+    if (rest && rest.length > 1) sayQ.push({ t: rest, url: '' });
+    if (sayQ.length) sayPump(); else sayIndicator(false);
+  }
+  function sayPump() {
+    if (sayPlaying) return;
+    var item = sayQ[0];
+    if (!item) { sayIndicator(false); if (convOn) { try { convAfterSpeak(); } catch (e) { } } return; }
+    if (item.url) { sayPlay(item); return; }
+    if (item.busy) return;
+    item.busy = 1;
+    sayIndicator('wait');
+    ttsChunkURL(item.t, function (u) {
+      item.busy = 0;
+      if (!u) { sayQ.shift(); sayPump(); return; }
+      item.url = u;
+      sayPump();
+    });
+  }
+  function sayPlay(item) {
+    sayPlaying = true;
+    sayIndicator('on');
+    var a = chatAudio();
+    if (!a) { sayPlaying = false; sayQ.shift(); sayPump(); return; }
+    try { a.pause(); } catch (e) { }
+    a.src = item.url;
+    a.onended = function () { sayPlaying = false; sayQ.shift(); sayPump(); };
+    a.onerror = function () { sayPlaying = false; sayQ.shift(); sayPump(); };
+    var pr = a.play();
+    if (pr && pr.catch) pr.catch(function () { autoplayNote(); sayPlaying = false; sayQ.shift(); sayPump(); });
+    var nx = sayQ[1];
+    if (nx && !nx.url && !nx.busy) {
+      nx.busy = 1;
+      ttsChunkURL(nx.t, function (u) { nx.busy = 0; nx.url = u || ''; });
+    }
+  }
+  var TTS_MODEL_LS = 'masareef.tts.model';
+  function ttsModelsOrder() {
+    var list = GEM_TTS_MODELS.slice(), best = '';
+    try { best = gemGet(TTS_MODEL_LS); } catch (e) { best = ''; }
+    if (best) { var i = list.indexOf(best); if (i > 0) { list.splice(i, 1); list.unshift(best); } }
+    return list;
+  }
+  function ttsChunkURL(text, cb) {
+    var t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t) { cb(''); return; }
+    var ck = 'google|' + t;
+    var hit = ttsCacheGet(ck);
+    if (hit) {
+      try {
+        var o = JSON.parse(hit);
+        if (o && o.d) { cb(URL.createObjectURL(pcmWavBlob(o.d, o.m || 'audio/wav'))); return; }
+      } catch (e) { }
+    }
+    var ti = 0, order = ttsModelsOrder();
+    function next() {
+      if (ti >= order.length) { cb(''); return; }
+      var model = order[ti++];
+      var payload = {
+        contents: [{ parts: [{ text: TTS_PROMPT + t.slice(0, 480) }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEM_TTS_VOICE } } }
+        }
+      };
+      var x = new XMLHttpRequest();
+      x.open('POST', GEM_API + '/models/' + model + ':generateContent', true);
+      x.setRequestHeader('Content-Type', 'application/json');
+      try { x.setRequestHeader('x-goog-api-key', gemKey()); } catch (e) { }
+      x.timeout = 30000;
+      x.onload = function () {
+        if (x.status === 429 || x.status === 404) { next(); return; }
+        if (x.status !== 200) { cb(''); return; }
+        var b64 = '', mime = '';
+        try {
+          var d = JSON.parse(x.responseText || '{}');
+          var parts = (((d.candidates || [])[0] || {}).content || {}).parts || [];
+          for (var i = 0; i < parts.length; i++) {
+            if (parts[i].inlineData && parts[i].inlineData.data) { b64 = parts[i].inlineData.data; mime = parts[i].inlineData.mimeType || ''; }
+          }
+        } catch (e) { }
+        if (!b64) { cb(''); return; }
+        try { gemSet(TTS_MODEL_LS, model); } catch (e) { }
+        ttsCachePut(ck, b64, mime);
+        try { cb(URL.createObjectURL(pcmWavBlob(b64, mime || 'audio/wav'))); } catch (e) { cb(''); }
+      };
+      x.onerror = x.ontimeout = function () { cb(''); };
+      try { x.send(JSON.stringify(payload)); } catch (e) { cb(''); }
+    }
+    next();
+  }
+
   var autoNoteShown = 0;
   function autoplayNote() {
     if (autoNoteShown) return;
@@ -5916,6 +6049,7 @@ if ('serviceWorker' in navigator) {
     var t = String(text || '').replace(/\s+/g, ' ').trim();
     if (!t) return;
     if (!force && !chatTtsOn()) return;
+    sayQ = []; sayPlaying = false;
     var mode = voiceMode();
     if (mode !== 'google') { speakLocal(t); return; }   /* مفيش مفتاح: صوت الموبايل بس */
     var ck = mode + '|' + t;
@@ -6008,7 +6142,8 @@ if ('serviceWorker' in navigator) {
     chatScroll();
     if (role !== 'me' && autoSay && String(text || '').replace(/\s+/g, ' ').trim().length > 1) {
       autoSay = false;
-      setTimeout(function () { try { chatSpeak(text); } catch (e) { } }, 90);
+      if (voiceMode() === 'google') sayFinish(String(text || ''));
+      else { try { chatSpeak(String(text || '')); } catch (e) { } }   /* مفيش مفتاح: صوت الموبايل */
     }
   }
   function chatFit() {
@@ -6032,6 +6167,7 @@ if ('serviceWorker' in navigator) {
     if (!text) return;
     inp.value = '';
     chatUnlockAudio();          /* جوه نفس اللمسة — عشان المتصفح يسمح بالصوت بعد كده */
+    sayReset();
     autoSay = true;
     setTimeout(function () { autoSay = false; }, 25000);   /* لو مفيش رد خالص */
     chatPush('me', text, true);
@@ -6073,6 +6209,7 @@ if ('serviceWorker' in navigator) {
         streamed += delta;
         think.textContent = streamed;
         chatScroll();
+        try { sayFeed(streamed); } catch (e) { }   /* أول جملة تتكلم على طول */
       } catch (e) { }
     }, function (ans, call) {
       if (call) {
@@ -6828,7 +6965,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-36';
+  var APP_V = '2026-12-17-37';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
