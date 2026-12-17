@@ -64,7 +64,7 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--ink)}
 #msChat .ch-setup p{margin:0 0 12px;font-size:13.5px;color:var(--muted);line-height:1.6}
 #msChat .ch-setup-b{display:block;width:100%;height:52px;border-radius:14px;border:0;background:var(--green);color:#fff;font-family:inherit;font-size:16px;font-weight:800;margin-bottom:10px}
 #msChat .ch-setup-b.ghost{background:#fff;color:var(--green-d);border:1.5px solid var(--green);margin-bottom:10px}
-#msChat .ch-setup-b.link{background:none;border:0;color:var(--muted);font-size:12.5px;font-weight:700;height:34px;text-decoration:underline;margin-bottom:0}
+#msChat .ch-setup p.tiny{margin:8px 0 0;font-size:11.5px;color:var(--muted);text-align:center}
 #msChat .ch-say{display:none;color:var(--green-d);font-weight:800}
 #msChat .ch-say.on{display:inline}
 #msChat .ch-vbar.bad{color:#8a3b3b;background:#fdeeee;cursor:pointer;font-weight:800}
@@ -3151,6 +3151,8 @@ if ('serviceWorker' in navigator) {
       '</p>' +
       '<div class="field"><label>مفتاح Gemini</label><input id="setGemKey" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="AIza..." value="' + esc(gemKey()) + '"></div>' +
       '<div class="btn-row"><button class="btn-primary" data-act="saveGemKey">حفظ المفتاح</button><button class="btn-ghost" data-act="delGemKey">امسح المفتاح</button></div>' +
+      (has ? '<button class="btn-ghost" data-act="copyGemKey" style="width:100%;margin-top:10px">انسخ مفتاح المساعد</button>' +
+             '<p class="hint" style="margin:8px 0 0">بيتنسخ للحافظة — الصقه في تطبيق تاني (زي نسخة الـAPK) وهو هيشتغل على طول.</p>' : '') +
       '<p class="hint">بتجيبه من Google AI Studio (aistudio.google.com/apikey). بيتخزن على تليفونك بس ومش بيتبعت لحد غير جوجل، وتقدر تمسحه في أي وقت.</p></section>' +
       '<section class="card"><div class="card-head"><h2>صوت القراءة</h2></div>' + voicePickerHTML() + '</section>';
   }
@@ -4525,6 +4527,30 @@ if ('serviceWorker' in navigator) {
     });
   }
 
+  function showKeyText(k) {
+    openSheet(
+      '<h3>مفتاح المساعد</h3>' +
+      '<p class="hint" style="margin-top:0;font-size:14px">دوس مطوّل على النص اللي تحت وانسخه، وبعدين الصقه في التطبيق التاني.</p>' +
+      '<textarea id="keyShow" dir="ltr" readonly style="width:100%;min-height:90px;border:1px solid var(--line);border-radius:14px;padding:10px;font-family:monospace;font-size:12px">' + esc(k) + '</textarea>'
+    );
+    var el = document.getElementById('keyShow');
+    if (el) { try { el.focus(); el.select(); } catch (e) { } }
+  }
+  function copyGemKey() {
+    var k = '';
+    try { k = gemKey(); } catch (e) { k = ''; }
+    if (!k) { toast('مفيش مفتاح محفوظ على الجهاز ده'); return; }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(k).then(function () {
+          toast('اتنسخ المفتاح — الصقه في التطبيق التاني');
+        }, function () { showKeyText(k); });
+        return;
+      }
+    } catch (e) { }
+    showKeyText(k);
+  }
+
   function openImportPaste() {
     openSheet(
       '<h3>الصق نص النسخة</h3>' +
@@ -5200,6 +5226,8 @@ if ('serviceWorker' in navigator) {
       startImport();
     } else if (act === 'importPaste') {
       openImportPaste();
+    } else if (act === 'copyGemKey') {
+      copyGemKey();
     } else if (act === 'backup') {
       openBackupSheet();
     } else if (act === 'changePin') {
@@ -6188,7 +6216,8 @@ if ('serviceWorker' in navigator) {
       '<p>بياناتك وفواتيرك شغالة عادي من غيره. المفتاح بس هو اللي بيشغّل الصوت والأسئلة العامة.</p>' +
       '<button type="button" class="ch-setup-b" data-setup="import">استرجع من ملف</button>' +
       '<button type="button" class="ch-setup-b ghost" data-setup="paste">الصق المفتاح</button>' +
-      '<button type="button" class="ch-setup-b link" data-setup="text">منتقي الملفات مش شغال؟ الصق نص النسخة</button>';
+      '<button type="button" class="ch-setup-b ghost" data-setup="text">الصق نص النسخة</button>' +
+      '<p class="tiny">لو تليفونك مفيهوش تطبيق ملفات، استخدم الزرار ده.</p>';
     d.addEventListener('click', function (ev) {
       var t = ev.target.closest('[data-setup]');
       if (!t) return;
@@ -7003,7 +7032,20 @@ if ('serviceWorker' in navigator) {
         box.classList.toggle('hidden');
         if (!box.classList.contains('hidden')) {
           var ki = document.getElementById('chKeyIn');
-          if (ki) { ki.value = gemKey(); try { ki.focus(); } catch (e) { } }
+          if (ki) {
+            ki.value = gemKey();
+            try { ki.focus(); } catch (e) { }
+            if (!ki.value) {
+              try {
+                if (navigator.clipboard && navigator.clipboard.readText) {
+                  navigator.clipboard.readText().then(function (t) {
+                    t = String(t || '').trim();
+                    if (t && t.length > 15 && ki && !ki.value) { ki.value = t; toast('لصقت المفتاح من الحافظة — دوس حفظ'); }
+                  }, function () { });
+                }
+              } catch (e2) { }
+            }
+          }
         }
         chatFit(); chatScroll();
       } catch (e) { }
@@ -7081,7 +7123,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-42';
+  var APP_V = '2026-12-17-43';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
