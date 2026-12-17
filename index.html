@@ -5809,15 +5809,18 @@ if ('serviceWorker' in navigator) {
   }
   function shortVer() { return String(APP_V || '').split('-').pop() || '?'; }
   function voiceStatus() {
+    if (!chatHasKey()) return { off: true, txt: 'مفيش مفتاح', nokey: true };
     if (!chatTtsOn()) return { off: true, txt: 'الصوت مقفول' };
-    if (chatHasKey()) return { off: false, txt: 'صوت جوجل' };
-    if (arVoices().length) return { off: false, txt: 'صوت الموبايل' };
-    return { off: true, txt: 'مفيش صوت' };
+    return { off: false, txt: 'صوت جوجل' };
+  }
+  function voiceBarText(vs) {
+    if (vs.nokey) return '<span>مفيش مفتاح — استرجع بياناتك أو الصق المفتاح</span>';
+    if (vs.off) return '<span>الصوت مقفول — دوس هنا للتشغيل</span>';
+    return '<span>الصوت: ' + vs.txt + '</span>';
   }
   function voiceBarHTML() {
     var vs = voiceStatus();
-    var inner = '<span>v' + shortVer() + '</span><span>·</span>' +
-      (vs.off && chatTtsOn() === false ? '<span>الصوت مقفول — دوس هنا للتشغيل</span>' : '<span>الصوت: ' + vs.txt + '</span>') +
+    var inner = '<span>v' + shortVer() + '</span><span>·</span>' + voiceBarText(vs) +
       '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>' +
       '<span class="ch-say" id="chSay">🔊 بيتكلم…</span>';
     return '<div class="ch-vbar' + (vs.off ? ' bad' : '') + '" id="chVBar"' + (vs.off ? ' role="button" aria-label="شغّل الصوت"' : '') + '>' + inner + '</div>';
@@ -5828,8 +5831,7 @@ if ('serviceWorker' in navigator) {
       if (!el) return;
       var vs = voiceStatus();
       el.className = 'ch-vbar' + (vs.off ? ' bad' : '');
-      el.innerHTML = '<span>v' + shortVer() + '</span><span>·</span>' +
-        (vs.off && chatTtsOn() === false ? '<span>الصوت مقفول — دوس هنا للتشغيل</span>' : '<span>الصوت: ' + vs.txt + '</span>') +
+      el.innerHTML = '<span>v' + shortVer() + '</span><span>·</span>' + voiceBarText(vs) +
         '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>' +
         '<span class="ch-say" id="chSay">🔊 بيتكلم…</span>';
       if (vs.off) { el.setAttribute('role', 'button'); } else { el.removeAttribute('role'); }
@@ -6826,6 +6828,10 @@ if ('serviceWorker' in navigator) {
     var greet = 'أهلاً يا ' + chatUser() + '! أنا ' + ASSIST_NAME + '، مساعدك في التطبيق.\nتحب تسألني عن رصيدك ومصاريفك، ولا عن حاجة في التطبيق نفسه؟';
     autoSay = false;
     chatPush('bot', greet, true);
+    /* التحية تتكلم هي كمان بنفس مسار الردود */
+    if (chatTtsOn() && ttsPossible()) {
+      setTimeout(function () { try { sayTarget = 'google'; chatSpeak(greet); } catch (e) { } }, 350);
+    }
     if (!chatHasKey()) chatPush('bot', 'مفتاح Gemini للأسئلة العامة بس — رصيدك ومصاريفك وتسجيل العمليات شغالين من غيره.\nتحطه من زرار المفتاح فوق، أو من الإعدادات ← المساعد.', false);
     chatScroll();
 
@@ -6899,6 +6905,11 @@ if ('serviceWorker' in navigator) {
       if (!vbar) return;
       vbar.addEventListener('click', function () {
         try {
+          if (!chatHasKey()) {
+            var box = document.getElementById('chKeyBox');
+            if (box) { box.classList.remove('hidden'); var ki = document.getElementById('chKeyIn'); if (ki) { try { ki.focus(); } catch (e) { } } chatFit(); chatScroll(); }
+            return;
+          }
           if (chatTtsOn()) return;
           chatTtsSet(true);
           chatUnlockAudio();
@@ -6992,7 +7003,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-39';
+  var APP_V = '2026-12-17-40';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
