@@ -1457,16 +1457,24 @@ if ('serviceWorker' in navigator) {
       return true;
     });
   }
+  var bioPending = null;   /* طلب بصمة شغال دلوقتي — مش بنفتح طلب تاني فوقه */
+  var bioDone = false;     /* اتفتح بالبصمة خلاص — مفيش طلبات تانية */
   function bioUnlock() {
-    if (!bioEnabled()) return Promise.resolve(false);
+    if (!bioEnabled() || bioDone) return Promise.resolve(false);
+    if (bioPending) return bioPending;
     var ch = new Uint8Array(32); crypto.getRandomValues(ch);
     try {
-      return navigator.credentials.get({ publicKey: {
+      bioPending = navigator.credentials.get({ publicKey: {
         challenge: ch, rpId: S.bio.rp,
         allowCredentials: [{ type: 'public-key', id: unb64u(S.bio.id) }],
         userVerification: 'required', timeout: 60000
-      } }).then(function (a) { return !!a; }, function () { return false; });
-    } catch (e) { return Promise.resolve(false); }
+      } }).then(function (a) {
+        bioPending = null;
+        if (a) bioDone = true;
+        return !!a;
+      }, function () { bioPending = null; return false; });
+      return bioPending;
+    } catch (e) { bioPending = null; return Promise.resolve(false); }
   }
 
   /* ---------------- lock screen ---------------- */
@@ -1650,7 +1658,7 @@ if ('serviceWorker' in navigator) {
     firstPin = '';
     pinMode = S.pin ? 'enter' : 'set';
     paintLock();
-    setTimeout(autoBio, 200);
+    setTimeout(autoBio, 500);
   }
 
   /* البصمة هي الخيار الأول: بتطلع لوحدها، ولو فشلت بنعرض لوحة الأرقام */
@@ -1658,7 +1666,9 @@ if ('serviceWorker' in navigator) {
   function autoBio() {
     if (pinMode !== 'enter' || !bioEnabled()) return;
     if (document.getElementById('lock').classList.contains('hidden')) return;
-    if (Date.now() - bioAutoAt < 1200) return;
+    if (Date.now() - bioAutoAt < 1500) return;
+    if (bioPending || bioDone) return;
+    if (document.visibilityState && document.visibilityState !== 'visible') return;
     bioAutoAt = Date.now();
     var lock = document.getElementById('lock');
     var bb = document.getElementById('bioBtn');
@@ -1673,11 +1683,12 @@ if ('serviceWorker' in navigator) {
       if (bb) { bb.disabled = false; bb.textContent = 'جرّب البصمة تاني'; }
       if (ok) { lockFail = 0; pinBuf = ''; hideLock(); render(); maybeAskSecurity(); return; }
       if (sub) sub.textContent = 'اكتب الرقم السري اللي اخترته';
-      if (msg) { msg.textContent = 'البصمة مش اشتغلت — اكتب الرقم السري'; msg.style.color = ''; }
+      if (msg) { msg.textContent = 'البصمة مش اشتغلت — دوس «جرّب البصمة تاني» أو اكتب الرقم السري'; msg.style.color = ''; }
     });
   }
   function hideLock() {
     document.getElementById('lock').classList.add('hidden');
+    if (pendingReload) { pendingReload = 0; setTimeout(function () { try { location.reload(); } catch (e) { } }, 1500); }
     try { chatMountFab(); } catch (e) { /* الشات لو وقع التطبيق بيفضل شغال */ }
     var uh2 = document.getElementById('undoHost');
     if (uh2) uh2.classList.remove('hidden');
@@ -4768,7 +4779,7 @@ if ('serviceWorker' in navigator) {
       if (ok) { lockFail = 0; pinBuf = ''; hideLock(); render(); }
       else {
         var m = document.getElementById('lockMsg');
-        if (m) m.textContent = 'البصمة مش اشتغلت — اكتب الرقم السري';
+        if (m) m.textContent = 'البصمة مش اشتغلت — جرّب تاني أو اكتب الرقم السري';
       }
     });
   });
@@ -6802,7 +6813,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-33';
+  var APP_V = '2026-12-17-34';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -6814,7 +6825,7 @@ if ('serviceWorker' in navigator) {
           if (d && d.v && d.v !== APP_V) {
             if (window.__msReloaded) return;
             window.__msReloaded = 1;
-            location.reload();
+            msSafeReload();
           }
         } catch (e) { }
       };
@@ -6823,6 +6834,13 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- تحديث ذاتي عند الإقلاع ---------------- */
+  var hadController = false;
+  try { hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller); } catch (e) { }
+  var pendingReload = 0;
+  function msSafeReload() {
+    if (bioPending) { pendingReload = 1; return; }   /* بنستنى البصمة تخلص الأول */
+    try { location.reload(); } catch (e) { }
+  }
   try {
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
@@ -6845,9 +6863,10 @@ if ('serviceWorker' in navigator) {
         } catch (e) { }
       });
       navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!hadController) return;          /* أول تثبيت: مفيش داعي reload يقطع البصمة */
         if (window.__msReloaded) return;
         window.__msReloaded = 1;
-        setTimeout(function () { try { location.reload(); } catch (e) { } }, 120);
+        setTimeout(function () { msSafeReload(); }, 120);
       });
     }
   } catch (e) { }
