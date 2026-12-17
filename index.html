@@ -6132,7 +6132,8 @@ if ('serviceWorker' in navigator) {
       return;
     }
     ttsErrSay._retry = 0;
-    try { chatPush('bot', 'صوت جوجل مرجعش: ' + why + '.', false); } catch (e) { }
+    var lead = (code === 400 || code === 403 || code === 429) ? '' : 'صوت جوجل مرجعش: ';
+    try { chatPush('bot', lead + why + '.', false); } catch (e) { }
     ttsProbeDone(false, code || 'net', s2 || why);
   }
   function ttsPlay(b64, mime, t, ck, cache) {
@@ -7370,7 +7371,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-53';
+  var APP_V = '2026-12-17-54';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
