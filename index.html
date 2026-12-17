@@ -5411,7 +5411,7 @@ if ('serviceWorker' in navigator) {
   var GEM_KEY_LS = 'masareef.gemini.key';     /* مفتاح المستخدم — على تليفونه بس */
   var GEM_MODEL_LS = 'masareef.gemini.model2';
   var GEM_API = 'https://generativelanguage.googleapis.com/v1beta';
-  var GEM_TEXT_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
+  var GEM_TEXT_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
   var GEM_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
   var TTS_PROMPT = '';   /* ممنوع أي إرشاد جوه النص — الموديل كان بيقراه */
   function ttsPayload(t, withSys) {
@@ -5800,14 +5800,12 @@ if ('serviceWorker' in navigator) {
     try { x.send(); } catch (e) { done(''); }
   }
   function gemAsk(q, ctx, onText, ok, fail, general) {
-    var cands = GEM_TEXT_MODELS.slice(0);
+    var cands = [], i;
     var cached = gemGet(GEM_MODEL_LS);
-    if (cached && cands.indexOf(cached) < 0) cands.push(cached);
-    var tries = [], i;
-    for (i = 0; i < cands.length; i++) {
-      tries.push({ m: cands[i], think: true });
-      tries.push({ m: cands[i], think: false });
-    }
+    if (cached) cands.push(cached);                 /* الموديل اللي اشتغل قبل كده الأول، من غير ما نسأل /models */
+    for (i = 0; i < GEM_TEXT_MODELS.length; i++) { if (cands.indexOf(GEM_TEXT_MODELS[i]) < 0) cands.push(GEM_TEXT_MODELS[i]); }
+    var tries = [];
+    for (i = 0; i < cands.length; i++) { tries.push({ m: cands[i], think: false }); }   /* الشات مش محتاج تفكير */
     var ti = 0, picked = false, lastCode = 0, lastRaw = '', lastMsg = 'مش قادر أوصل لجوجل. اتأكد من النت وجرّب تاني.';
     function payload(model, think) {
       var p = general
@@ -6668,6 +6666,7 @@ if ('serviceWorker' in navigator) {
   /* ---------- المايك ---------- */
   var chatRec = null, chatHeard = '';
   var convOn = false, convSpeaking = false, convTimer = null, convWarned = 0, chatSending = false, convFails = 0;
+  var convRetry = null, convAborts = 0, micFails = 0, convEnding = false, convSendTimer = null;
 
   function chatListening(on) {
     var bar = document.getElementById('chListen');
@@ -6688,13 +6687,42 @@ if ('serviceWorker' in navigator) {
   function convStop(msg) {
     convOn = false;
     convSpeaking = false;
+    convEnding = false;
+    micFails = 0;
+    convAborts = 0;
+    if (convRetry) { clearTimeout(convRetry); convRetry = null; }
+    if (convSendTimer) { clearTimeout(convSendTimer); convSendTimer = null; }
     if (convTimer) { clearTimeout(convTimer); convTimer = null; }
     chatMicStop();
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { }
     if (msg) { try { toast(msg); } catch (e) { } }
   }
+  /* كلمات إنهاء المحادثة */
+  function convEndingWord(t) {
+    var s2 = String(t || '')
+      .replace(/[\u064B-\u0652\u0640]/g, '')
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/[^\u0621-\u064A0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+    var w = ['شكرا', 'تمام كده', 'خلاص', 'كفايه', 'كفايه', 'باي', 'سلام'], i;
+    for (i = 0; i < w.length; i++) { if (s2.indexOf(w[i]) > -1) return true; }
+    return false;
+  }
+  /* بعد ما الرد يخلص كلام: نرجع نسمع لوحده — المحادثة مستمرة لحد ما يقول خلاص */
   function convAfterSpeak() {
-    convSpeaking = false;   /* ضغطة = سماع واحد: مفيش سماع تلقائي بعد الرد */
+    convSpeaking = false;
+    if (!convOn) return;
+    if (convEnding) {
+      convEnding = false;
+      try { convStop(); } catch (e) { }
+      micNote('تمام، أقفل المحادثة. دوس المايك لو رجعت.');
+      return;
+    }
+    if (convRetry) { clearTimeout(convRetry); convRetry = null; }
+    convRetry = setTimeout(function () {
+      convRetry = null;
+      if (convOn && !chatSending && !convSpeaking) convListen();
+    }, 450);
   }
   function chatStatPaint(state) {
     var el = document.getElementById('chStat');
@@ -6785,39 +6813,77 @@ if ('serviceWorker' in navigator) {
     if (!convOn || convSpeaking || chatSending) return;
     var R = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!R) { convStop(); return; }
-    try { if (chatRec) { chatRec.onend = null; chatRec.abort(); chatRec = null; } } catch (e) { }
+    if (convSendTimer) { clearTimeout(convSendTimer); convSendTimer = null; }
+    try { if (chatRec) { chatRec.onend = null; chatRec.onerror = null; chatRec.abort(); chatRec = null; } } catch (e) { }
     try {
       var r = new R();
       chatRec = r;
       chatHeard = '';
       r.lang = 'ar-EG';
-      r.interimResults = false;
       r.maxAlternatives = 3;
       r.continuous = false;
-      r.onresult = function (ev) {
-        var txt = '';
-        try { txt = String(ev.results[0][0].transcript || ''); } catch (e) { txt = ''; }
-        chatHeard = txt;
+      r.interimResults = true;                     /* نسمع الكلام وهو بيتقال عشان نبعت بدري */
+      var sent = false;
+      function convTake(txt) {
+        if (sent) return;
+        txt = String(txt || '').replace(/\s+/g, ' ').trim();
+        if (!txt) return;
+        sent = true;
+        if (convSendTimer) { clearTimeout(convSendTimer); convSendTimer = null; }
         if (convTimer) { clearTimeout(convTimer); convTimer = null; }
-        try { r.onend = null; r.stop(); } catch (e) { }
-        chatRec = null;
-        if (!txt) { if (convOn) setTimeout(convListen, 400); return; }
+        chatHeard = txt;
+        micFails = 0; convAborts = 0;
+        try { r.onend = null; r.onerror = null; r.onresult = null; r.stop(); } catch (e) { }
+        if (chatRec === r) chatRec = null;
         var inp = document.getElementById('chInput');
         if (inp) inp.value = txt;
-        convOn = false;
+        convEnding = convEndingWord(txt);
         chatListening(false);
         try { sayPump(); } catch (e0) { }
         chatSend();
+      }
+      r.onresult = function (ev) {
+        var txt = '', fin = false, i2, res;
+        try {
+          for (i2 = 0; i2 < ev.results.length; i2++) {
+            res = ev.results[i2];
+            txt += String(res[0].transcript || '');
+            if (res.isFinal) fin = true;
+          }
+        } catch (e) { txt = ''; }
+        txt = String(txt || '').replace(/\s+/g, ' ').trim();
+        if (convTimer) { clearTimeout(convTimer); convTimer = null; }
+        if (!txt) { if (convOn) setTimeout(function () { if (convOn && !chatRec) convListen(); }, 400); return; }
+        if (fin) { convTake(txt); return; }
+        if (convSendTimer) { clearTimeout(convSendTimer); convSendTimer = null; }
+        convSendTimer = setTimeout(function () { convSendTimer = null; convTake(txt); }, 800);
       };
       r.onerror = function (e) {
         var code = String((e && e.error) || '');
-        if (code === 'no-speech') return;      /* بنحاول تاني في onend */
-        if (code === 'aborted' && (sayPlaying || convSpeaking)) return;   /* الصوت قطع السماع — عادي، onend هيرجع يسمع */
-        if (code === 'aborted' && chatRec === null) return;
         if (convTimer) { clearTimeout(convTimer); convTimer = null; }
-        try { convStop(); } catch (e2) { }
-        chatListening(false);
-        micNote(micErrText(code));
+        if (code === 'no-speech') { micFails = 0; return; }        /* onend هيرجع يسمع بعد نص ثانية */
+        if (code === 'aborted') {                                  /* الصوت قطع السماع — مش خطأ، نرجع نسمع بهدوء */
+          if (!convOn) return;
+          convAborts++;
+          if (convAborts > 12) {
+            convAborts = 0;
+            try { convStop(); } catch (e2) { }
+            chatListening(false);
+            micNote('المايك اتقفل. دوس المايك تاني لو عايز تكمّل.');
+            return;
+          }
+          setTimeout(function () { if (convOn && !convSpeaking && !chatSending) convListen(); }, 600);
+          return;
+        }
+        micFails++;
+        if (micFails >= 3) {                                       /* ٣ مرات ورا بعض: نقفل ونقول السبب مرة واحدة */
+          micFails = 0;
+          try { convStop(); } catch (e2) { }
+          chatListening(false);
+          micNote(micErrText(code));
+          return;
+        }
+        setTimeout(function () { if (convOn && !convSpeaking && !chatSending) convListen(); }, 600);
       };
       r.onend = function () {
         chatRec = null;
@@ -6829,8 +6895,8 @@ if ('serviceWorker' in navigator) {
       if (convTimer) clearTimeout(convTimer);
       convTimer = setTimeout(function () {
         convTimer = null;
-        if (convOn && !convSpeaking && !chatSending) { try { convStop(); } catch (e) { } micNote('مسمعتش كلام — قفلت المحادثة. دوس المايك لو عايز تكمّل، أو اكتب سؤالك.'); }
-      }, 12000);
+        if (convOn && !convSpeaking && !chatSending) { try { convStop(); } catch (e) { } micNote('قفلت المايك — دوس المايك لو عايز تكمّل.'); }
+      }, 5000);
     } catch (e) {
       convStop();
     }
@@ -7198,7 +7264,12 @@ if ('serviceWorker' in navigator) {
           if (convTimer) { clearTimeout(convTimer); convTimer = null; }
           convTimer = setTimeout(function () {
             convTimer = null;
-            try { if (!convOn && !chatRec && !chatSending && !convSpeaking) { convOn = true; convAfterSpeak(); } } catch (e) { }
+            try {
+              if (!convOn && !chatRec && !chatSending) {
+                convOn = true;                       /* المحادثة مستمرة من أول ما الشات يفتح */
+                if (!convSpeaking && !sayPlaying) convAfterSpeak();
+              }
+            } catch (e) { }
           }, 1500);
         }, function () { });
       }
@@ -7370,7 +7441,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-55';
+  var APP_V = '2026-12-17-56';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
