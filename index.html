@@ -63,7 +63,8 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--ink)}
 #msChat .ch-setup b{display:block;font-size:16px;font-weight:800;color:var(--green-d);margin-bottom:6px}
 #msChat .ch-setup p{margin:0 0 12px;font-size:13.5px;color:var(--muted);line-height:1.6}
 #msChat .ch-setup-b{display:block;width:100%;height:52px;border-radius:14px;border:0;background:var(--green);color:#fff;font-family:inherit;font-size:16px;font-weight:800;margin-bottom:10px}
-#msChat .ch-setup-b.ghost{background:#fff;color:var(--green-d);border:1.5px solid var(--green);margin-bottom:0}
+#msChat .ch-setup-b.ghost{background:#fff;color:var(--green-d);border:1.5px solid var(--green);margin-bottom:10px}
+#msChat .ch-setup-b.link{background:none;border:0;color:var(--muted);font-size:12.5px;font-weight:700;height:34px;text-decoration:underline;margin-bottom:0}
 #msChat .ch-say{display:none;color:var(--green-d);font-weight:800}
 #msChat .ch-say.on{display:inline}
 #msChat .ch-vbar.bad{color:#8a3b3b;background:#fdeeee;cursor:pointer;font-weight:800}
@@ -4524,6 +4525,22 @@ if ('serviceWorker' in navigator) {
     });
   }
 
+  function openImportPaste() {
+    openSheet(
+      '<h3>الصق نص النسخة</h3>' +
+      '<p class="hint" style="margin-top:0;font-size:14px">لو منتقي الملفات مش شغال على جهازك: افتح ملف النسخة على تليفونك، انسخ كل اللي جواه، والصقه هنا.</p>' +
+      '<textarea id="impPaste" dir="ltr" style="width:100%;min-height:160px;border:1px solid var(--line);border-radius:14px;padding:10px;font-family:monospace;font-size:12px"></textarea>' +
+      '<button class="btn-primary" id="impPasteOk" style="margin-top:12px">استرجع النسخة</button>'
+    );
+    var btn = document.getElementById('impPasteOk');
+    if (btn) btn.addEventListener('click', function () {
+      var el = document.getElementById('impPaste');
+      var v = String((el && el.value) || '');
+      closeSheet();
+      importBackupText(v);
+    });
+  }
+
   function startImport() {
     var inp = document.getElementById('importAny');
     if (!inp) return;
@@ -4581,6 +4598,7 @@ if ('serviceWorker' in navigator) {
       '<p class="hint" style="margin-bottom:12px">النسخة بتشمل الخزن والحركات والتحويلات والالتزامات والمدخرات والفئات. سيبها في مكان آمن عشان ترجع بياناتك لو غيّرت التليفون.</p>' +
       '<button class="btn-primary" id="dlBackup">نزّل ملف النسخة (JSON)</button>' +
       '<div class="btn-row"><button class="btn-ghost" id="showBackup">اعرض النص</button></div>' +
+      '<button class="btn-ghost" data-act="importPaste" style="margin-top:10px;width:100%">منتقي الملفات مش شغال؟ الصق نص النسخة</button>' +
       '<div class="field hidden" id="backupBox" style="margin-top:12px"><label>انسخ النص ده واحفظه</label>' +
         '<textarea id="backupText" style="min-height:130px;font-size:12px;direction:ltr" readonly></textarea></div>' +
       '<hr style="border:0;border-top:1px solid var(--line);margin:16px 0">' +
@@ -5180,6 +5198,8 @@ if ('serviceWorker' in navigator) {
       exportBackup();
     } else if (act === 'backupImport') {
       startImport();
+    } else if (act === 'importPaste') {
+      openImportPaste();
     } else if (act === 'backup') {
       openBackupSheet();
     } else if (act === 'changePin') {
@@ -6167,11 +6187,13 @@ if ('serviceWorker' in navigator) {
       '<b>محتاج مفتاح المساعد عشان أتكلم</b>' +
       '<p>بياناتك وفواتيرك شغالة عادي من غيره. المفتاح بس هو اللي بيشغّل الصوت والأسئلة العامة.</p>' +
       '<button type="button" class="ch-setup-b" data-setup="import">استرجع من ملف</button>' +
-      '<button type="button" class="ch-setup-b ghost" data-setup="paste">الصق المفتاح</button>';
+      '<button type="button" class="ch-setup-b ghost" data-setup="paste">الصق المفتاح</button>' +
+      '<button type="button" class="ch-setup-b link" data-setup="text">منتقي الملفات مش شغال؟ الصق نص النسخة</button>';
     d.addEventListener('click', function (ev) {
       var t = ev.target.closest('[data-setup]');
       if (!t) return;
       if (t.dataset.setup === 'import') { try { startImport(); } catch (e) { } return; }
+      if (t.dataset.setup === 'text') { try { openImportPaste(); } catch (e) { } return; }
       var box = document.getElementById('chKeyBox');
       if (box) { box.classList.remove('hidden'); var ki = document.getElementById('chKeyIn'); if (ki) { try { ki.focus(); } catch (e) { } } }
       chatFit(); chatScroll();
@@ -7059,7 +7081,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-41';
+  var APP_V = '2026-12-17-42';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
