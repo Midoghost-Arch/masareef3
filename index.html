@@ -6573,26 +6573,31 @@ if ('serviceWorker' in navigator) {
       if (convOn && !chatTtsOn()) convAfterSpeak();
       return;
     }
-    /* ١) أسئلة الفلوس: بتتجاوب على الجهاز — مفيش أي إرسال */
+    /* ١) طلب فعل: مسار الأدوات على طول — قبل أي رد محلي بالأرقام */
+    var actionish = /(حول|احول|تحويل|انقل|نقل|حط|خد|ودي|ابعث|رجع|سدد|دفع|استلف|وفر|ضيف|زود|امسح|احذف|شيل|عدل|خصم|خصملي|صرفت|طلعت|سحبت|اشتريت|دخل|قبضت|استلمت|حسبلي|اعملي|سجل)/.test(voiceNorm(text));
+    var ctx = '';
+    if (actionish && chatHasKey()) { try { ctx = chatCtx(); } catch (e) { ctx = ''; } }
+    var useTools = !!ctx;
+
+    /* ٢) أسئلة الفلوس: بتتجاوب على الجهاز — مفيش أي إرسال */
     var localAns = '';
-    try { localAns = chatAnswer(text); } catch (e) { localAns = ''; }
-    var needGeneral = !localAns || localAns.indexOf('الأسئلة العامة محتاجة مفتاح') > -1;
-    if (!needGeneral) {
-      sayTarget = 'device';
-      setTimeout(function () { done(localAns); }, 150);
-      return;
+    var needGeneral = true;
+    if (!useTools) {
+      try { localAns = chatAnswer(text); } catch (e) { localAns = ''; }
+      needGeneral = !localAns || localAns.indexOf('الأسئلة العامة محتاجة مفتاح') > -1;
+      if (!needGeneral) {
+        sayTarget = 'device';
+        setTimeout(function () { done(localAns); }, 150);
+        return;
+      }
     }
     if (!chatHasKey()) {
       sayTarget = 'device';
       setTimeout(function () { done(localAns || 'الأسئلة العامة محتاجة مفتاح Gemini — دوس زرار المفتاح فوق.'); }, 200);
       return;
     }
-    /* ٢) نروح لجوجل: طلب فعل → مسار الأدوات ببياناته · سؤال عام → من غير أي بيانات */
+    /* ٣) نروح لجوجل: طلب فعل → مسار الأدوات ببياناته · سؤال عام → من غير أي بيانات */
     sayTarget = 'google';
-    var actionish = /(حول|احول|تحويل|انقل|نقل|سجل|صرفت|دفعت|طلعت|سحبت|اشتريت|دخل|قبضت|استلمت|ضيف|زود|امسح|احذف|شيل|عدل|خصم|خصملي)/.test(voiceNorm(text));
-    var ctx = '';
-    if (actionish) { try { ctx = chatCtx(); } catch (e) { ctx = ''; } }
-    var useTools = !!ctx;
     var streamed = '';
     gemAsk(text, ctx, function (delta) {
       try {
@@ -7444,7 +7449,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-59';
+  var APP_V = '2026-12-17-60';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
