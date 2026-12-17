@@ -6694,9 +6694,7 @@ if ('serviceWorker' in navigator) {
     if (msg) { try { toast(msg); } catch (e) { } }
   }
   function convAfterSpeak() {
-    convSpeaking = false;
-    if (!convOn) return;
-    setTimeout(function () { if (convOn && !convSpeaking && !chatSending) convListen(); }, 300);
+    convSpeaking = false;   /* ضغطة = سماع واحد: مفيش سماع تلقائي بعد الرد */
   }
   function chatStatPaint(state) {
     var el = document.getElementById('chStat');
@@ -6806,6 +6804,7 @@ if ('serviceWorker' in navigator) {
         if (!txt) { if (convOn) setTimeout(convListen, 400); return; }
         var inp = document.getElementById('chInput');
         if (inp) inp.value = txt;
+        convOn = false;
         chatListening(false);
         try { sayPump(); } catch (e0) { }
         chatSend();
@@ -7371,7 +7370,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-54';
+  var APP_V = '2026-12-17-55';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
