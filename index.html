@@ -57,6 +57,9 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--ink)}
 .brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:18px}
 .brand .mark{width:30px;height:30px;border-radius:10px;background:var(--green);display:grid;place-items:center}
 .brand .mark svg{width:17px;height:17px}
+#verBadge{position:fixed;inset-inline-start:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 70px);z-index:55;font-size:10px;font-weight:700;color:#fff;background:rgba(6,40,28,.42);padding:2px 7px;border-radius:9px;pointer-events:none;opacity:.72;direction:ltr;letter-spacing:.3px}
+#msChat .ch-vbar{flex:0 0 auto;display:flex;align-items:center;gap:6px;justify-content:center;font-size:10.5px;font-weight:700;color:#4a5b53;background:#eef7f2;border-bottom:1px solid var(--line);padding:3px 8px;white-space:nowrap;overflow:hidden}
+#msChat .ch-vbar.bad{color:#8a3b3b;background:#fdeeee}
 .lock-boot{margin:2px 0 10px;font-size:13px;color:var(--muted);display:none}
 #lock.booting .lock-boot{display:block}
 #lock.booting .pad,#lock.booting .lock-forgot,#lock.booting .dots{opacity:.3;pointer-events:none}
@@ -712,6 +715,7 @@ if ('serviceWorker' in navigator) {
 
 <body>
 <div id="app" dir="rtl" lang="ar">
+  <div id="verBadge">v</div>
 
   <!-- ============ LOCK ============ -->
   <section id="lock" class="booting">
@@ -3112,7 +3116,15 @@ if ('serviceWorker' in navigator) {
 
   function assistTab() {
     var has = !!gemKey();
-    return '<section class="card"><div class="card-head"><h2>مفتاح المساعد</h2></div>' +
+    var vs = voiceStatus();
+    var st = '<section class="card"><div class="card-head"><h2>حالة الصوت</h2><span class="spacer"></span><span class="c">v' + shortVer() + '</span></div>' +
+      '<div class="rows">' +
+        '<div class="row"><span class="nm"><b>المفتاح</b><span>' + (has ? 'موجود ✓ — الأسئلة العامة شغالة' : 'مش موجود ✗ — الأسئلة العامة مقفولة') + '</span></span></div>' +
+        '<div class="row"><span class="nm"><b>الصوت</b><span>' + (vs.off ? vs.txt + ' — مش هيرد بصوت' : vs.txt + ' ✓') + '</span></span></div>' +
+      '</div>' +
+      (vs.off ? '<p class="hint" style="margin:8px 0 0;color:#8a3b3b">' + (chatTtsOn() ? 'مفيش مفتاح ومفيش صوت عربي على الموبايل — حط المفتاح تحت أو نزّل صوت عربي من إعدادات الجهاز.' : 'الصوت مقفول من زرار 🔊 في الشات — دوسه يشتغل.') + '</p>' : '') +
+      '</section>';
+    return st + '<section class="card"><div class="card-head"><h2>مفتاح المساعد</h2></div>' +
       '<p class="hint" style="margin-top:0">' +
         (has ? 'المفتاح متسجل على تليفونك — الأسئلة العامة شغالة.'
              : 'مفيش مفتاح دلوقتي. المفتاح للأسئلة العامة بس — رصيدك ومصاريفك وخزنك وتسجيل العمليات شغالين من غيره.') +
@@ -5768,6 +5780,29 @@ if ('serviceWorker' in navigator) {
   function ttsPossible() {
     return chatHasKey() || arVoices().length > 0;
   }
+  function shortVer() { return String(APP_V || '').split('-').pop() || '?'; }
+  function voiceStatus() {
+    if (!chatTtsOn()) return { off: true, txt: 'الصوت مقفول' };
+    if (chatHasKey()) return { off: false, txt: 'صوت جوجل' };
+    if (arVoices().length) return { off: false, txt: 'صوت الموبايل' };
+    return { off: true, txt: 'مفيش صوت' };
+  }
+  function voiceBarHTML() {
+    var vs = voiceStatus();
+    return '<div class="ch-vbar' + (vs.off ? ' bad' : '') + '" id="chVBar">' +
+      '<span>v' + shortVer() + '</span><span>·</span><span>الصوت: ' + vs.txt + '</span>' +
+      '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span></div>';
+  }
+  function voiceBarPaint() {
+    try {
+      var el = document.getElementById('chVBar');
+      if (!el) return;
+      var vs = voiceStatus();
+      el.className = 'ch-vbar' + (vs.off ? ' bad' : '');
+      el.innerHTML = '<span>v' + shortVer() + '</span><span>·</span><span>الصوت: ' + vs.txt + '</span>' +
+        '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>';
+    } catch (e) { }
+  }
   var VOICE_STEPS = 'إعدادات أندرويد ← اللغة والإدخال ← تحويل النص لكلام ← محرك Google ← تنزيل حزمة العربي.';
   function ttsCacheGet(t) {
     try { return LS ? (LS.getItem('masareef.tts.' + ttsHash(t)) || '') : ''; } catch (e) { return ''; }
@@ -5847,9 +5882,15 @@ if ('serviceWorker' in navigator) {
       a.onerror = function () { convAfterSpeak(); speakLocal(t); };
       a.onended = function () { convAfterSpeak(); };
       var pr = a.play();
-      if (pr && pr.catch) pr.catch(function () { convAfterSpeak(); speakLocal(t); });
+      if (pr && pr.catch) pr.catch(function () { autoplayNote(); convAfterSpeak(); speakLocal(t); });
       if (cache) ttsCachePut(ck || t, b64, mime);
     } catch (e) { speakLocal(t); }
+  }
+  var autoNoteShown = 0;
+  function autoplayNote() {
+    if (autoNoteShown) return;
+    autoNoteShown = 1;
+    try { chatPush('bot', 'المتصفح رفض يشغّل الصوت لوحده. دوس 🔊 اللي تحت الرد مرة واحدة.', false); } catch (e) { }
   }
   function chatSpeak(text, force) {
     var t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -5970,6 +6011,7 @@ if ('serviceWorker' in navigator) {
     var text = String(inp.value || '').replace(/\s+$/, '');
     if (!text) return;
     inp.value = '';
+    chatUnlockAudio();          /* جوه نفس اللمسة — عشان المتصفح يسمح بالصوت بعد كده */
     autoSay = true;
     setTimeout(function () { autoSay = false; }, 25000);   /* لو مفيش رد خالص */
     chatPush('me', text, true);
@@ -6564,6 +6606,7 @@ if ('serviceWorker' in navigator) {
         '<button class="ch-x" type="button" id="chKey" aria-label="مفتاح Gemini" style="margin-inline-start:6px">' + ICON.key + '</button>' +
         '<button class="ch-x" type="button" id="chClose" aria-label="إغلاق" style="margin-inline-start:6px">' + CHAT_X + '</button>' +
       '</div>' +
+      voiceBarHTML() +
       '<div class="ch-key hidden" id="chKeyBox">' +
         '<label>مفتاح Gemini</label>' +
         '<input id="chKeyIn" type="text" autocomplete="off" spellcheck="false" placeholder="AIza..." dir="ltr">' +
@@ -6663,6 +6706,7 @@ if ('serviceWorker' in navigator) {
           if (a) { try { a.pause(); } catch (e) { } }
           try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { }
         } else { chatUnlockAudio(); }
+        voiceBarPaint();
         try { toast(on ? 'الصوت شغال' : 'الصوت مقفول'); } catch (e) { }
       } catch (e) { }
     });
@@ -6686,6 +6730,7 @@ if ('serviceWorker' in navigator) {
         gemSet(GEM_MODEL_LS, '');
         document.getElementById('chKeyBox').classList.add('hidden');
         chatPush('bot', 'اتحفظ المفتاح على تليفونك. اسألني أي حاجة دلوقتي.', true);
+        voiceBarPaint();
         chatFit();
       } catch (e) { }
     });
@@ -6696,6 +6741,7 @@ if ('serviceWorker' in navigator) {
         var el3 = document.getElementById('chKeyIn');
         if (el3) el3.value = '';
         chatPush('bot', 'اتمسح المفتاح من التليفون.', true);
+        voiceBarPaint();
       } catch (e) { }
     });
     document.getElementById('chMic').addEventListener('click', function () { chatUnlockAudio(); try { chatMic(); } catch (e) { } });
@@ -6746,7 +6792,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-31';
+  var APP_V = '2026-12-17-32';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -6807,6 +6853,8 @@ if ('serviceWorker' in navigator) {
   try {
     var lk0 = document.getElementById('lock');
     if (lk0) lk0.classList.remove('booting');
+    var vb0 = document.getElementById('verBadge');
+    if (vb0) vb0.textContent = 'v' + shortVer();
   } catch (e) { }
   showLock();
   render();
