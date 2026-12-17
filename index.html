@@ -3135,7 +3135,7 @@ if ('serviceWorker' in navigator) {
         '<div class="row"><span class="nm"><b>المفتاح</b><span>' + (has ? 'موجود ✓ — الأسئلة العامة شغالة' : 'مش موجود ✗ — الأسئلة العامة مقفولة') + '</span></span></div>' +
         '<div class="row"><span class="nm"><b>الصوت</b><span>' + (vs.off ? vs.txt + ' — مش هيرد بصوت' : vs.txt + ' ✓') + '</span></span></div>' +
       '</div>' +
-      (has && !arVoices().length ? '<p class="hint" style="margin:8px 0 0">ردود الأرقام بتتقرا بصوت الموبايل (مش جوجل) عشان خصوصيتك — ومفيش صوت عربي متاح على الجهاز دلوقتي، فبتظهر على الشاشة بس. المواضيع العامة بتتقرا بصوت جوجل.</p>' : '') +
+      (has ? '<p class="hint" style="margin:8px 0 0">أسئلتك عن فلوسك بتتحسب على تليفونك. اللي بيتقال بصوت جوجل هو الجملة النهائية بس.</p>' : '') +
       (vs.off ? '<p class="hint" style="margin:8px 0 0;color:#8a3b3b">' + (chatTtsOn() ? 'مفيش مفتاح ومفيش صوت عربي على الموبايل — حط المفتاح تحت أو نزّل صوت عربي من إعدادات الجهاز.' : 'الصوت مقفول من زرار 🔊 في الشات — دوسه يشتغل.') + '</p>' : '') +
       '</section>';
     return st + '<section class="card"><div class="card-head"><h2>مفتاح المساعد</h2></div>' +
@@ -6158,8 +6158,9 @@ if ('serviceWorker' in navigator) {
     chatScroll();
     if (role !== 'me' && autoSay && String(text || '').replace(/\s+/g, ' ').trim().length > 1) {
       autoSay = false;
-      if (sayTarget === 'google' && voiceMode() === 'google') sayFinish(String(text || ''));
-      else { try { speakLocal(String(text || '')); } catch (e) { } }   /* أرقامه: صوت الموبايل بس */
+      /* الجملة النهائية بس هي اللي تتبعت لصوت جوجل — مفيش أي سياق أو دفتر */
+      if (voiceMode() === 'google') sayFinish(String(text || ''));
+      else { try { speakLocal(String(text || '')); } catch (e) { } }
     }
   }
   function chatFit() {
@@ -6991,7 +6992,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-38';
+  var APP_V = '2026-12-17-39';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
