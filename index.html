@@ -790,6 +790,15 @@ if ('serviceWorker' in navigator) {
 (function () {
   'use strict';
 
+  /* لو فتحة البصمة اللي فاتت أجّلت التحديث: نعمله دلوقتي قبل ما القفل يظهر */
+  try {
+    if (sessionStorage.getItem('ms.reloadNext') === '1') {
+      sessionStorage.removeItem('ms.reloadNext');
+      location.reload();
+      return;
+    }
+  } catch (e) { }
+
   var KEY = 'masareef.v1';
   /* القوايم الافتراضية — نفس قوايم التطبيق الأصلي (DEFAULT_CFG) */
   var DEFAULT_CATS = {
@@ -1470,6 +1479,7 @@ if ('serviceWorker' in navigator) {
   var bioPending = null;   /* طلب بصمة شغال دلوقتي — مش بنفتح طلب تاني فوقه */
   var bioGen = 0;
   var bioDone = false;     /* اتفتح بالبصمة خلاص — مفيش طلبات تانية */
+  var bioDoneAt = 0;       /* وقت آخر فتح بالبصمة */
   function bioUnlock() {
     if (!bioEnabled() || bioDone) return Promise.resolve(false);
     if (bioPending) return bioPending;
@@ -1483,7 +1493,7 @@ if ('serviceWorker' in navigator) {
         userVerification: 'required', timeout: 60000
       } }).then(function (a) {
         bioPending = null;
-        if (a) bioDone = true;
+        if (a) { bioDone = true; bioDoneAt = Date.now(); }
         return !!a;
       }, function () { bioPending = null; return false; });
       return bioPending;
@@ -1671,7 +1681,9 @@ if ('serviceWorker' in navigator) {
     firstPin = '';
     pinMode = S.pin ? 'enter' : 'set';
     paintLock();
-    setTimeout(autoBio, 500);
+    /* لو لسه فاتح بالبصمة من أقل من دقيقتين: منزعجوش — الأرقام ظاهرة وزر البصمة موجود */
+    if (bioDone && (Date.now() - bioDoneAt) < 120000) { try { var bb2 = document.getElementById('bioBtn'); if (bb2) bb2.classList.remove('hidden'); } catch (e) { } }
+    else setTimeout(autoBio, 500);
   }
 
   /* البصمة هي الخيار الأول: بتطلع لوحدها، ولو فشلت بنعرض لوحة الأرقام */
@@ -1694,7 +1706,7 @@ if ('serviceWorker' in navigator) {
   }
   function hideLock() {
     document.getElementById('lock').classList.add('hidden');
-    if (pendingReload) { pendingReload = 0; setTimeout(function () { try { location.reload(); } catch (e) { } }, 1500); }
+    if (pendingReload) { pendingReload = 0; try { sessionStorage.setItem('ms.reloadNext', '1'); } catch (e) { } }
     try { chatMountFab(); } catch (e) { /* الشات لو وقع التطبيق بيفضل شغال */ }
     var uh2 = document.getElementById('undoHost');
     if (uh2) uh2.classList.remove('hidden');
@@ -7441,7 +7453,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-56';
+  var APP_V = '2026-12-17-57';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
