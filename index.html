@@ -59,7 +59,8 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--ink)}
 .brand .mark svg{width:17px;height:17px}
 #verBadge{position:fixed;inset-inline-start:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 70px);z-index:55;font-size:10px;font-weight:700;color:#fff;background:rgba(6,40,28,.42);padding:2px 7px;border-radius:9px;pointer-events:none;opacity:.72;direction:ltr;letter-spacing:.3px}
 #msChat .ch-vbar{flex:0 0 auto;display:flex;align-items:center;gap:6px;justify-content:center;font-size:10.5px;font-weight:700;color:#4a5b53;background:#eef7f2;border-bottom:1px solid var(--line);padding:3px 8px;white-space:nowrap;overflow:hidden}
-#msChat .ch-vbar.bad{color:#8a3b3b;background:#fdeeee}
+#msChat .ch-vbar.bad{color:#8a3b3b;background:#fdeeee;cursor:pointer;font-weight:800}
+#msChat .ch-vbar.bad:active{background:#fbdada}
 .lock-boot{margin:2px 0 10px;font-size:13px;color:var(--muted);display:none}
 #lock.booting .lock-boot{display:block}
 #lock.booting .pad,#lock.booting .lock-forgot,#lock.booting .dots{opacity:.3;pointer-events:none}
@@ -452,7 +453,7 @@ input.f.search,select.f{background:var(--card);border:1px solid var(--line);bord
 .seg.seg3{grid-template-columns:repeat(3,1fr)}
 .seg.seg3 button{height:42px;font-size:13px}
 /* البصمة أولاً: نخفي لوحة الأرقام لحد ما البصمة تفشل */
-#lock.bio-wait #pad,#lock.bio-wait .lock-forgot{display:none}
+/* الكيبورد بيفضل ظاهر وجاهز دايمًا — البصمة شغالة في الخلفية ومابتقفلش الشاشة */
 @media print{#topbar,#tabbar,#undoHost,.mic-top,.btn-primary,.btn-ghost,.btn-mini,.chip-btn,.quick-row,.big-actions,.repeat-btn,.filters,#txSearch{display:none!important}#view{padding:0}body{background:#fff}}
 
 /* زرار التراجع */
@@ -1458,12 +1459,15 @@ if ('serviceWorker' in navigator) {
     });
   }
   var bioPending = null;   /* طلب بصمة شغال دلوقتي — مش بنفتح طلب تاني فوقه */
+  var bioGen = 0;
   var bioDone = false;     /* اتفتح بالبصمة خلاص — مفيش طلبات تانية */
   function bioUnlock() {
     if (!bioEnabled() || bioDone) return Promise.resolve(false);
     if (bioPending) return bioPending;
     var ch = new Uint8Array(32); crypto.getRandomValues(ch);
     try {
+      var myGen = ++bioGen;
+      setTimeout(function () { if (bioPending && bioGen === myGen && !bioDone) bioPending = null; }, 25000);
       bioPending = navigator.credentials.get({ publicKey: {
         challenge: ch, rpId: S.bio.rp,
         allowCredentials: [{ type: 'public-key', id: unb64u(S.bio.id) }],
@@ -1664,26 +1668,19 @@ if ('serviceWorker' in navigator) {
   /* البصمة هي الخيار الأول: بتطلع لوحدها، ولو فشلت بنعرض لوحة الأرقام */
   var bioAutoAt = 0;
   function autoBio() {
+    /* محاولة في الخلفية: الشاشة والكيبورد شغالين عادي، ومفيش أي انتظار بيقفل حاجة */
     if (pinMode !== 'enter' || !bioEnabled()) return;
     if (document.getElementById('lock').classList.contains('hidden')) return;
     if (Date.now() - bioAutoAt < 1500) return;
     if (bioPending || bioDone) return;
     if (document.visibilityState && document.visibilityState !== 'visible') return;
     bioAutoAt = Date.now();
-    var lock = document.getElementById('lock');
     var bb = document.getElementById('bioBtn');
-    var msg = document.getElementById('lockMsg');
-    lock.classList.add('bio-wait');
-    var sub = document.getElementById('lockSub');
-    if (sub) sub.textContent = 'افتح ببصمة الإصبع';
-    if (bb) { bb.disabled = true; bb.textContent = 'البصمة…'; bb.classList.remove('hidden'); }
-    if (msg) { msg.textContent = 'حطّ صباعك على الحسّاس'; msg.style.color = 'var(--muted)'; }
+    if (bb) bb.classList.remove('hidden');
     bioUnlock().then(function (ok) {
-      lock.classList.remove('bio-wait');
-      if (bb) { bb.disabled = false; bb.textContent = 'جرّب البصمة تاني'; }
-      if (ok) { lockFail = 0; pinBuf = ''; hideLock(); render(); maybeAskSecurity(); return; }
-      if (sub) sub.textContent = 'اكتب الرقم السري اللي اخترته';
-      if (msg) { msg.textContent = 'البصمة مش اشتغلت — دوس «جرّب البصمة تاني» أو اكتب الرقم السري'; msg.style.color = ''; }
+      if (bb) bb.textContent = 'افتح بالبصمة';
+      if (ok) { lockFail = 0; pinBuf = ''; hideLock(); render(); maybeAskSecurity(); }
+      /* فشل أو تعليق: مفيش رسالة ومفيش تغيير — بيكتب الرقم السري عادي */
     });
   }
   function hideLock() {
@@ -4770,16 +4767,15 @@ if ('serviceWorker' in navigator) {
   if (forgotBtn) forgotBtn.addEventListener('click', function () { openForgot(); });
   var bioBtn = document.getElementById('bioBtn');
   if (bioBtn) bioBtn.addEventListener('click', function () {
-    if (bioBtn.disabled) return;
-    bioBtn.disabled = true;
+    if (bioDone) return;
+    if (bioPending) { toast('البصمة بتحاول… أو اكتب الرقم السري'); return; }
     bioBtn.textContent = 'بيقرا البصمة…';
     bioUnlock().then(function (ok) {
-      bioBtn.disabled = false;
       bioBtn.textContent = 'افتح بالبصمة';
       if (ok) { lockFail = 0; pinBuf = ''; hideLock(); render(); }
       else {
         var m = document.getElementById('lockMsg');
-        if (m) m.textContent = 'البصمة مش اشتغلت — جرّب تاني أو اكتب الرقم السري';
+        if (m) { m.textContent = 'البصمة مش اشتغلت — اكتب الرقم السري، أو دوس تاني'; m.style.color = ''; }
       }
     });
   });
@@ -5803,9 +5799,10 @@ if ('serviceWorker' in navigator) {
   }
   function voiceBarHTML() {
     var vs = voiceStatus();
-    return '<div class="ch-vbar' + (vs.off ? ' bad' : '') + '" id="chVBar">' +
-      '<span>v' + shortVer() + '</span><span>·</span><span>الصوت: ' + vs.txt + '</span>' +
-      '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span></div>';
+    var inner = '<span>v' + shortVer() + '</span><span>·</span>' +
+      (vs.off && chatTtsOn() === false ? '<span>الصوت مقفول — دوس هنا للتشغيل</span>' : '<span>الصوت: ' + vs.txt + '</span>') +
+      '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>';
+    return '<div class="ch-vbar' + (vs.off ? ' bad' : '') + '" id="chVBar"' + (vs.off ? ' role="button" aria-label="شغّل الصوت"' : '') + '>' + inner + '</div>';
   }
   function voiceBarPaint() {
     try {
@@ -5813,8 +5810,10 @@ if ('serviceWorker' in navigator) {
       if (!el) return;
       var vs = voiceStatus();
       el.className = 'ch-vbar' + (vs.off ? ' bad' : '');
-      el.innerHTML = '<span>v' + shortVer() + '</span><span>·</span><span>الصوت: ' + vs.txt + '</span>' +
+      el.innerHTML = '<span>v' + shortVer() + '</span><span>·</span>' +
+        (vs.off && chatTtsOn() === false ? '<span>الصوت مقفول — دوس هنا للتشغيل</span>' : '<span>الصوت: ' + vs.txt + '</span>') +
         '<span>·</span><span>المفتاح: ' + (chatHasKey() ? 'موجود ✓' : 'مش موجود ✗') + '</span>';
+      if (vs.off) { el.setAttribute('role', 'button'); } else { el.removeAttribute('role'); }
     } catch (e) { }
   }
   var VOICE_STEPS = 'إعدادات أندرويد ← اللغة والإدخال ← تحويل النص لكلام ← محرك Google ← تنزيل حزمة العربي.';
@@ -6731,6 +6730,21 @@ if ('serviceWorker' in navigator) {
         try { toast(on ? 'الصوت شغال' : 'الصوت مقفول'); } catch (e) { }
       } catch (e) { }
     });
+    (function () {
+      var vbar = document.getElementById('chVBar');
+      if (!vbar) return;
+      vbar.addEventListener('click', function () {
+        try {
+          if (chatTtsOn()) return;
+          chatTtsSet(true);
+          chatUnlockAudio();
+          var b3 = document.getElementById('chTts');
+          if (b3) b3.innerHTML = CHAT_SPK_ON;
+          voiceBarPaint();
+          toast('الصوت شغال');
+        } catch (e) { }
+      });
+    })();
     document.getElementById('chKey').addEventListener('click', function () {
       try {
         var box = document.getElementById('chKeyBox');
@@ -6751,6 +6765,7 @@ if ('serviceWorker' in navigator) {
         gemSet(GEM_MODEL_LS, '');
         document.getElementById('chKeyBox').classList.add('hidden');
         chatPush('bot', 'اتحفظ المفتاح على تليفونك. اسألني أي حاجة دلوقتي.', true);
+        if (!chatTtsOn()) { chatTtsSet(true); var bt = document.getElementById('chTts'); if (bt) bt.innerHTML = CHAT_SPK_ON; }
         voiceBarPaint();
         chatFit();
       } catch (e) { }
@@ -6813,7 +6828,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-34';
+  var APP_V = '2026-12-17-36';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -6880,6 +6895,10 @@ if ('serviceWorker' in navigator) {
     window.addEventListener('load', postHeight);
   }
   try {
+    if (!gemGet('masareef.tts.mig1')) {           /* مرة واحدة: الصوت يبقى مفتوح افتراضيًا */
+      gemSet('masareef.tts.mig1', '1');
+      if (gemGet(TTS_ON_LS) === '0') gemSet(TTS_ON_LS, '');
+    }
     var lk0 = document.getElementById('lock');
     if (lk0) lk0.classList.remove('booting');
     var vb0 = document.getElementById('verBadge');
