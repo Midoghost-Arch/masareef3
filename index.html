@@ -6119,13 +6119,20 @@ if ('serviceWorker' in navigator) {
     var s2 = String(raw || '');
     try { var j = JSON.parse(s2); if (j && j.error && j.error.message) s2 = String(j.error.message); } catch (e) { }
     s2 = s2.replace(/\s+/g, ' ').replace(/[<>]/g, ' ').slice(0, 120);
-    var why = (code === 400 || code === 403) ? 'المفتاح مش صالح أو مش مفعّل'
+    var why = (code === 400 || code === 403 || code === 429) ? 'صوت جوجل مش متاح دلوقتي — الكوتا'
       : code === 401 ? 'المفتاح لسه بيتفعّل — استنى دقيقة وجرّب تاني'
-        : code === 429 ? 'الكوتا خلصت'
-          : code === 404 ? 'الموديل مش موجود على المفتاح ده'
-            : code === 0 ? 'مفيش نت أو جوجل مش بيرد'
-              : 'حصل خطأ';
-    try { chatPush('bot', 'صوت جوجل مرجعش: ' + why + '. [' + (code || 'net') + (s2 ? ' · ' + s2 : '') + ']', true); } catch (e) { }
+        : code === 404 ? 'الموديل مش موجود على المفتاح ده'
+          : code === 0 ? 'مفيش نت أو جوجل مش بيرد'
+            : 'حصل خطأ';
+    /* محاولة تانية واحدة بعد ثانيتين، ولو فشلت برضه منزحمش الشات */
+    if (!ttsErrSay._retry) {
+      ttsErrSay._retry = 1;
+      setTimeout(function () { try { ttsErrSay._retry = 0; } catch (e) { } }, 4000);
+      setTimeout(function () { try { if (lastSpeakText) chatSpeak(lastSpeakText, true); } catch (e) { } }, 2000);
+      return;
+    }
+    ttsErrSay._retry = 0;
+    try { chatPush('bot', 'صوت جوجل مرجعش: ' + why + '.', false); } catch (e) { }
     ttsProbeDone(false, code || 'net', s2 || why);
   }
   function ttsPlay(b64, mime, t, ck, cache) {
@@ -6151,6 +6158,14 @@ if ('serviceWorker' in navigator) {
     if (!st) { el.classList.remove('on'); return; }
     el.classList.add('on');
     el.textContent = st === 'wait' ? '🔊 الصوت جاي…' : '🔊 بيتكلم…';
+  }
+  function sayStopAll() {
+    sayQ = []; sayPlaying = false; sayFed = 0;
+    try {
+      var a = chatAudio();
+      if (a) { a.onended = null; a.onerror = null; try { a.pause(); } catch (e1) { } try { a.currentTime = 0; } catch (e2) { } }
+    } catch (e) { }
+    sayIndicator(false);
   }
   function sayReset() {
     sayQ = []; sayPlaying = false; sayFed = 0; sayIndicator(false);
@@ -6186,6 +6201,7 @@ if ('serviceWorker' in navigator) {
   }
   function sayPump() {
     if (sayPlaying) return;
+    if (chatRec) { sayIndicator(false); return; }   /* المايك مفتوح: مفيش كلام */
     var item = sayQ[0];
     if (!item) { sayIndicator(false); if (convOn) { try { convAfterSpeak(); } catch (e) { } } return; }
     if (item.url) { sayPlay(item); return; }
@@ -6207,14 +6223,8 @@ if ('serviceWorker' in navigator) {
     try { a.pause(); } catch (e) { }
     try { a.volume = 1; } catch (e) { }
     a.src = item.url;
-    a.onended = function () {
-      sayPlaying = false; sayQ.shift(); sayPump();
-      if (convOn && !sayQ.length) setTimeout(function () { if (convOn && !sayPlaying) { try { convListen(); } catch (e) { } } }, 300);
-    };
-    a.onerror = function () {
-      sayPlaying = false; sayQ.shift(); sayPump();
-      if (convOn && !sayQ.length) setTimeout(function () { if (convOn && !sayPlaying) { try { convListen(); } catch (e) { } } }, 300);
-    };
+    a.onended = function () { sayPlaying = false; sayQ.shift(); sayPump(); };
+    a.onerror = function () { sayPlaying = false; sayQ.shift(); sayPump(); };
     var pr = a.play();
     if (pr && pr.catch) pr.catch(function () { autoplayNote(); sayPlaying = false; sayQ.shift(); sayPump(); });
     var nx = sayQ[1];
@@ -6302,9 +6312,11 @@ if ('serviceWorker' in navigator) {
       if (tt) { tt.classList.add('pulse'); setTimeout(function () { try { tt.classList.remove('pulse'); } catch (e) { } }, 4200); }
     } catch (e) { }
   }
+  var lastSpeakText = '';
   function chatSpeak(text, force, modeOverride) {
     var t = String(text || '').replace(/\s+/g, ' ').trim();
     if (!t) return;
+    lastSpeakText = t;
     if (!force && !chatTtsOn()) return;
     sayQ = []; sayPlaying = false;
     var mode = modeOverride || voiceMode();
@@ -6771,7 +6783,7 @@ if ('serviceWorker' in navigator) {
     convListen();
   }
   function convListen() {
-    if (!convOn || convSpeaking || sayPlaying || chatSending) return;
+    if (!convOn || convSpeaking || chatSending) return;
     var R = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!R) { convStop(); return; }
     try { if (chatRec) { chatRec.onend = null; chatRec.abort(); chatRec = null; } } catch (e) { }
@@ -6794,6 +6806,7 @@ if ('serviceWorker' in navigator) {
         var inp = document.getElementById('chInput');
         if (inp) inp.value = txt;
         chatListening(false);
+        try { sayPump(); } catch (e0) { }
         chatSend();
       };
       r.onerror = function (e) {
@@ -6808,8 +6821,8 @@ if ('serviceWorker' in navigator) {
       };
       r.onend = function () {
         chatRec = null;
-        if (!convOn || convSpeaking || sayPlaying || chatSending) return;
-        setTimeout(function () { if (convOn && !convSpeaking && !sayPlaying && !chatSending) convListen(); }, 500);
+        if (!convOn || convSpeaking || chatSending) return;
+        setTimeout(function () { if (convOn && !convSpeaking && !chatSending) convListen(); }, 500);
       };
       chatListening(true);
       r.start();
@@ -6823,6 +6836,7 @@ if ('serviceWorker' in navigator) {
     }
   }
   function chatMic() {
+    sayStopAll();                 /* يا بيتكلم يا بيسمع — مش الاتنين */
     var R = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!R) {
       micNote('المتصفح ده مش بيدعم الإدخال بالصوت. اكتب سؤالك وأنا أرد عليك عادي.');
@@ -7356,7 +7370,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-51';
+  var APP_V = '2026-12-17-52';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -7413,6 +7427,17 @@ if ('serviceWorker' in navigator) {
       });
     }
   } catch (e) { }
+
+  /* الخروج من التطبيق أو تصغير الشاشة: نوقف الكلام والسماع */
+  function quietAll() {
+    try { sayStopAll(); } catch (e) { }
+    try { convStop(); } catch (e) { }
+    try { if (chatRec) { chatRec.onend = null; chatRec.abort(); chatRec = null; } } catch (e) { }
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { }
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) quietAll(); });
+  window.addEventListener('pagehide', quietAll);
+  window.addEventListener('blur', function () { try { if (document.hidden) quietAll(); } catch (e) { } });
 
   /* ---------------- boot ---------------- */
   if (EMBEDDED) {
