@@ -6207,8 +6207,14 @@ if ('serviceWorker' in navigator) {
     try { a.pause(); } catch (e) { }
     try { a.volume = 1; } catch (e) { }
     a.src = item.url;
-    a.onended = function () { sayPlaying = false; sayQ.shift(); sayPump(); };
-    a.onerror = function () { sayPlaying = false; sayQ.shift(); sayPump(); };
+    a.onended = function () {
+      sayPlaying = false; sayQ.shift(); sayPump();
+      if (convOn && !sayQ.length) setTimeout(function () { if (convOn && !sayPlaying) { try { convListen(); } catch (e) { } } }, 300);
+    };
+    a.onerror = function () {
+      sayPlaying = false; sayQ.shift(); sayPump();
+      if (convOn && !sayQ.length) setTimeout(function () { if (convOn && !sayPlaying) { try { convListen(); } catch (e) { } } }, 300);
+    };
     var pr = a.play();
     if (pr && pr.catch) pr.catch(function () { autoplayNote(); sayPlaying = false; sayQ.shift(); sayPump(); });
     var nx = sayQ[1];
@@ -6765,7 +6771,7 @@ if ('serviceWorker' in navigator) {
     convListen();
   }
   function convListen() {
-    if (!convOn || convSpeaking || chatSending) return;
+    if (!convOn || convSpeaking || sayPlaying || chatSending) return;
     var R = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!R) { convStop(); return; }
     try { if (chatRec) { chatRec.onend = null; chatRec.abort(); chatRec = null; } } catch (e) { }
@@ -6793,6 +6799,8 @@ if ('serviceWorker' in navigator) {
       r.onerror = function (e) {
         var code = String((e && e.error) || '');
         if (code === 'no-speech') return;      /* بنحاول تاني في onend */
+        if (code === 'aborted' && (sayPlaying || convSpeaking)) return;   /* الصوت قطع السماع — عادي، onend هيرجع يسمع */
+        if (code === 'aborted' && chatRec === null) return;
         if (convTimer) { clearTimeout(convTimer); convTimer = null; }
         try { convStop(); } catch (e2) { }
         chatListening(false);
@@ -6800,8 +6808,8 @@ if ('serviceWorker' in navigator) {
       };
       r.onend = function () {
         chatRec = null;
-        if (!convOn || convSpeaking || chatSending) return;
-        setTimeout(function () { if (convOn && !convSpeaking && !chatSending) convListen(); }, 500);
+        if (!convOn || convSpeaking || sayPlaying || chatSending) return;
+        setTimeout(function () { if (convOn && !convSpeaking && !sayPlaying && !chatSending) convListen(); }, 500);
       };
       chatListening(true);
       r.start();
@@ -7348,7 +7356,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-50';
+  var APP_V = '2026-12-17-51';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
