@@ -5831,7 +5831,7 @@ if ('serviceWorker' in navigator) {
             systemInstruction: { parts: [{ text: CHAT_SYSTEM }] },
             contents: [{ role: 'user', parts: [{ text: 'بيانات المستخدم:\n' + ctx + '\n\nسؤاله: ' + q }] }],
             tools: CHAT_TOOLS,
-            generationConfig: { temperature: 0.2, maxOutputTokens: 160 }
+            generationConfig: { temperature: 0.2, maxOutputTokens: 500 }
           };
       if (think) p.generationConfig.thinkingConfig = { thinkingLevel: 'low' };
       return p;
@@ -6587,11 +6587,14 @@ if ('serviceWorker' in navigator) {
       setTimeout(function () { done(localAns || 'الأسئلة العامة محتاجة مفتاح Gemini — دوس زرار المفتاح فوق.'); }, 200);
       return;
     }
-    /* ٢) سؤال عام: يروح لجوجل من غير أي بيانات من دفتره */
+    /* ٢) نروح لجوجل: طلب فعل → مسار الأدوات ببياناته · سؤال عام → من غير أي بيانات */
     sayTarget = 'google';
+    var actionish = /(حول|احول|تحويل|انقل|نقل|سجل|صرفت|دفعت|طلعت|سحبت|اشتريت|دخل|قبضت|استلمت|ضيف|زود|امسح|احذف|شيل|عدل|خصم|خصملي)/.test(voiceNorm(text));
     var ctx = '';
+    if (actionish) { try { ctx = chatCtx(); } catch (e) { ctx = ''; } }
+    var useTools = !!ctx;
     var streamed = '';
-    gemAsk(text, '', function (delta) {
+    gemAsk(text, ctx, function (delta) {
       try {
         if (!delta) return;
         if (!streamed) { think.className = 'ch-b bot'; think.textContent = ''; }
@@ -6632,7 +6635,7 @@ if ('serviceWorker' in navigator) {
         if (convFails >= 2) { convStop('قفلت المحادثة — فيه مشكلة في الرد.'); return; }
         convAfterSpeak();
       }
-    }, true);
+    }, !useTools);
   }
   function chatCtx() {
     var wallets = S.wallets || [], m = thisMonth(), mt = monthTotals(m), out = [];
@@ -6920,13 +6923,14 @@ if ('serviceWorker' in navigator) {
       micNote('المتصفح ده مش بيدعم الإدخال بالصوت. اكتب سؤالك وأنا أرد عليك عادي.');
       return;
     }
-    if (convOn) {                       /* دوسة تانية = وقّف وابعت اللي اتقال */
+    if (chatRec) {                      /* المايك مفتوح فعلاً: دوسة تانية = وقّف وابعت اللي اتقال */
       var f = convFlush;
       convFlush = null;
       if (f) { try { f(); return; } catch (e) { } }
       convStop();
       return;
     }
+    convOn = false;                     /* مفيش مايك شغال: نبدأ من حالة نضيفة */
     micEnsure(function (ok, errName) {
       if (!ok) { micNote(micErrText(errName || 'NotAllowedError')); chatStatUpdate(); return; }
       convStart();
@@ -7440,7 +7444,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-58';
+  var APP_V = '2026-12-17-59';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
