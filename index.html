@@ -5531,10 +5531,11 @@ if ('serviceWorker' in navigator) {
     '7. لو طلب تسجيل مصروف أو دخل أو تحويل أو إضافة خزنة أو حذف/تعديل آخر عملية، استخدم الدوال المتاحة (add_tx, transfer, add_wallet, delete_last_tx, update_last_tx).\n' +
     '8. اسم الخزنة لازم يكون واحد من خزن المستخدم اللي في بياناته بالظبط. لو مش واضح أي خزنة، اسأله قبل ما تنادي الدالة.\n' +
     '9. التصنيف لازم يكون من تصنيفات المستخدم. لو مش موجود استخدم «أخرى».\n' +
-    '10. متقولش إنك نفّذت حاجة — التنفيذ بيحصل بعد تأكيد المستخدم في التطبيق.';
+    '10. متقولش إنك نفّذت حاجة — التنفيذ بيحصل بعد تأكيد المستخدم في التطبيق.\n' +
+    '11. خلي ردك قصير جدًا — جملة أو جملتين بالكتير، من غير مقدمات ولا شرح زيادة.';
   var CHAT_SYSTEM_GENERAL = 'أنت «مساعد مصاريفي» — مساعد مالي عام لمستخدم مصري.\n' +
     'قواعد صارمة:\n' +
-    '1. تجاوب بالعامية المصرية، قصير ومباشر (٢-٤ جمل).\n' +
+    '1. تجاوب بالعامية المصرية، قصير جدًا — جملة أو جملتين بالكتير، من غير مقدمات.\n' +
     '2. مفيش أي بيانات عن المستخدم معاك خالص: ممنوع تسأله عن أرقامه أو أرصدته أو خزائنه أو تقترح أرقام تخصه، وممنوع تفترض إنك تعرف أي حاجة عن فلوسه.\n' +
     '3. لو سأل عن رصيده أو مصاريفه أو أي رقم من دفتره، قول له يسأل بطريقة مباشرة عن الأرقام والتطبيق هيرد عليه من بياناته على جهازه.\n' +
     '4. ممنوع تخترع أي سعر أو رقم مالي. أسعار الدهب والدولار: قول له يشوف تبويب «الأسعار» في التطبيق.\n' +
@@ -5824,13 +5825,13 @@ if ('serviceWorker' in navigator) {
         ? {
             systemInstruction: { parts: [{ text: CHAT_SYSTEM_GENERAL }] },
             contents: [{ role: 'user', parts: [{ text: q }] }],
-            generationConfig: { temperature: 0.3, maxOutputTokens: 400 }
+            generationConfig: { temperature: 0.3, maxOutputTokens: 120 }
           }
         : {
             systemInstruction: { parts: [{ text: CHAT_SYSTEM }] },
             contents: [{ role: 'user', parts: [{ text: 'بيانات المستخدم:\n' + ctx + '\n\nسؤاله: ' + q }] }],
             tools: CHAT_TOOLS,
-            generationConfig: { temperature: 0.2, maxOutputTokens: 500 }
+            generationConfig: { temperature: 0.2, maxOutputTokens: 160 }
           };
       if (think) p.generationConfig.thinkingConfig = { thinkingLevel: 'low' };
       return p;
@@ -6678,7 +6679,7 @@ if ('serviceWorker' in navigator) {
   /* ---------- المايك ---------- */
   var chatRec = null, chatHeard = '';
   var convOn = false, convSpeaking = false, convTimer = null, convWarned = 0, chatSending = false, convFails = 0;
-  var convRetry = null, convAborts = 0, micFails = 0, convEnding = false, convSendTimer = null;
+  var convRetry = null, convAborts = 0, micFails = 0, convEnding = false, convSendTimer = null, convFlush = null, convNoSpeech = 0;
 
   function chatListening(on) {
     var bar = document.getElementById('chListen');
@@ -6703,6 +6704,7 @@ if ('serviceWorker' in navigator) {
     micFails = 0;
     convAborts = 0;
     if (convRetry) { clearTimeout(convRetry); convRetry = null; }
+    convFlush = null;
     if (convSendTimer) { clearTimeout(convSendTimer); convSendTimer = null; }
     if (convTimer) { clearTimeout(convTimer); convTimer = null; }
     chatMicStop();
@@ -6720,21 +6722,9 @@ if ('serviceWorker' in navigator) {
     for (i = 0; i < w.length; i++) { if (s2.indexOf(w[i]) > -1) return true; }
     return false;
   }
-  /* بعد ما الرد يخلص كلام: نرجع نسمع لوحده — المحادثة مستمرة لحد ما يقول خلاص */
+  /* push-to-talk: بعد الرد مفيش سماع تلقائي — لازم دوسة مايك جديدة */
   function convAfterSpeak() {
     convSpeaking = false;
-    if (!convOn) return;
-    if (convEnding) {
-      convEnding = false;
-      try { convStop(); } catch (e) { }
-      micNote('تمام، أقفل المحادثة. دوس المايك لو رجعت.');
-      return;
-    }
-    if (convRetry) { clearTimeout(convRetry); convRetry = null; }
-    convRetry = setTimeout(function () {
-      convRetry = null;
-      if (convOn && !chatSending && !convSpeaking) convListen();
-    }, 450);
   }
   function chatStatPaint(state) {
     var el = document.getElementById('chStat');
@@ -6836,11 +6826,13 @@ if ('serviceWorker' in navigator) {
       r.continuous = false;
       r.interimResults = true;                     /* نسمع الكلام وهو بيتقال عشان نبعت بدري */
       var sent = false;
+      convNoSpeech = 0;
       function convTake(txt) {
         if (sent) return;
         txt = String(txt || '').replace(/\s+/g, ' ').trim();
         if (!txt) return;
         sent = true;
+        convOn = false;                     /* السماع خلص — الدوسة الجاية تبدأ من جديد */
         if (convSendTimer) { clearTimeout(convSendTimer); convSendTimer = null; }
         if (convTimer) { clearTimeout(convTimer); convTimer = null; }
         chatHeard = txt;
@@ -6849,11 +6841,11 @@ if ('serviceWorker' in navigator) {
         if (chatRec === r) chatRec = null;
         var inp = document.getElementById('chInput');
         if (inp) inp.value = txt;
-        convEnding = convEndingWord(txt);
         chatListening(false);
         try { sayPump(); } catch (e0) { }
         chatSend();
       }
+      convFlush = function () { convTake(chatHeard); };
       r.onresult = function (ev) {
         var txt = '', fin = false, i2, res;
         try {
@@ -6864,6 +6856,7 @@ if ('serviceWorker' in navigator) {
           }
         } catch (e) { txt = ''; }
         txt = String(txt || '').replace(/\s+/g, ' ').trim();
+        if (txt) chatHeard = txt;
         if (convTimer) { clearTimeout(convTimer); convTimer = null; }
         if (!txt) { if (convOn) setTimeout(function () { if (convOn && !chatRec) convListen(); }, 400); return; }
         if (fin) { convTake(txt); return; }
@@ -6873,7 +6866,14 @@ if ('serviceWorker' in navigator) {
       r.onerror = function (e) {
         var code = String((e && e.error) || '');
         if (convTimer) { clearTimeout(convTimer); convTimer = null; }
-        if (code === 'no-speech') { micFails = 0; return; }        /* onend هيرجع يسمع بعد نص ثانية */
+        if (code === 'no-speech') {                                 /* مفيش كلام: نرجع نسمع على طول، مش نقفل */
+          micFails = 0;
+          if (!convOn) return;
+          convNoSpeech++;
+          if (convNoSpeech > 4) { convNoSpeech = 0; try { convStop(); } catch (e3) { } chatListening(false); micNote('مسمعتش كلام — دوس المايك لو عايز تحاول تاني.'); return; }
+          setTimeout(function () { if (convOn && !convSpeaking && !chatSending) convListen(); }, 250);
+          return;
+        }
         if (code === 'aborted') {                                  /* الصوت قطع السماع — مش خطأ، نرجع نسمع بهدوء */
           if (!convOn) return;
           convAborts++;
@@ -6898,8 +6898,8 @@ if ('serviceWorker' in navigator) {
         setTimeout(function () { if (convOn && !convSpeaking && !chatSending) convListen(); }, 600);
       };
       r.onend = function () {
-        chatRec = null;
-        if (!convOn || convSpeaking || chatSending) return;
+        if (chatRec === r) chatRec = null;
+        if (!convOn || convSpeaking || chatSending || chatRec) return;   /* فيه سماع شغال بالفعل: منعملش واحد تاني */
         setTimeout(function () { if (convOn && !convSpeaking && !chatSending) convListen(); }, 500);
       };
       chatListening(true);
@@ -6908,7 +6908,7 @@ if ('serviceWorker' in navigator) {
       convTimer = setTimeout(function () {
         convTimer = null;
         if (convOn && !convSpeaking && !chatSending) { try { convStop(); } catch (e) { } micNote('قفلت المايك — دوس المايك لو عايز تكمّل.'); }
-      }, 5000);
+      }, 30000);
     } catch (e) {
       convStop();
     }
@@ -6920,7 +6920,13 @@ if ('serviceWorker' in navigator) {
       micNote('المتصفح ده مش بيدعم الإدخال بالصوت. اكتب سؤالك وأنا أرد عليك عادي.');
       return;
     }
-    if (convOn) { convStop(); return; }
+    if (convOn) {                       /* دوسة تانية = وقّف وابعت اللي اتقال */
+      var f = convFlush;
+      convFlush = null;
+      if (f) { try { f(); return; } catch (e) { } }
+      convStop();
+      return;
+    }
     micEnsure(function (ok, errName) {
       if (!ok) { micNote(micErrText(errName || 'NotAllowedError')); chatStatUpdate(); return; }
       convStart();
@@ -7266,26 +7272,7 @@ if ('serviceWorker' in navigator) {
     }
     chatScroll();
 
-    /* أول ما الشات يفتح: الترحيب بالصوت، وأول ما يخلص المايك يفتح لوحده */
-    try {
-      /* المايك يفتح لوحده بعد الترحيب، بس لو إذن المايك متاخد قبل كده —
-         عشان الشات مايتعلقش في وضع السماع على موبايل لسه مأدنش */
-      if (navigator.permissions && navigator.permissions.query) {
-        navigator.permissions.query({ name: 'microphone' }).then(function (p) {
-          if (!p || p.state !== 'granted') return;
-          if (convTimer) { clearTimeout(convTimer); convTimer = null; }
-          convTimer = setTimeout(function () {
-            convTimer = null;
-            try {
-              if (!convOn && !chatRec && !chatSending) {
-                convOn = true;                       /* المحادثة مستمرة من أول ما الشات يفتح */
-                if (!convSpeaking && !sayPlaying) convAfterSpeak();
-              }
-            } catch (e) { }
-          }, 1500);
-        }, function () { });
-      }
-    } catch (e) { }
+    /* push-to-talk: المايك مبيفتحش لوحده — الدوسة بس هي اللي تفتحه */
 
     var statEl = document.getElementById('chStat');
     if (statEl) statEl.addEventListener('click', function () {
@@ -7453,7 +7440,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-57';
+  var APP_V = '2026-12-17-58';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
