@@ -59,6 +59,11 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--ink)}
 .brand .mark svg{width:17px;height:17px}
 #verBadge{position:fixed;inset-inline-start:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 70px);z-index:55;font-size:10px;font-weight:700;color:#fff;background:rgba(6,40,28,.42);padding:2px 7px;border-radius:9px;pointer-events:none;opacity:.72;direction:ltr;letter-spacing:.3px}
 #msChat .ch-vbar{flex:0 0 auto;display:flex;align-items:center;gap:6px;justify-content:center;font-size:10.5px;font-weight:700;color:#4a5b53;background:#eef7f2;border-bottom:1px solid var(--line);padding:3px 8px;white-space:nowrap;overflow:hidden}
+#msChat .ch-setup{align-self:stretch;background:#fff;border:2px solid var(--green);border-radius:18px;padding:14px;margin:6px 0 10px;box-shadow:0 4px 14px rgba(15,31,26,.08)}
+#msChat .ch-setup b{display:block;font-size:16px;font-weight:800;color:var(--green-d);margin-bottom:6px}
+#msChat .ch-setup p{margin:0 0 12px;font-size:13.5px;color:var(--muted);line-height:1.6}
+#msChat .ch-setup-b{display:block;width:100%;height:52px;border-radius:14px;border:0;background:var(--green);color:#fff;font-family:inherit;font-size:16px;font-weight:800;margin-bottom:10px}
+#msChat .ch-setup-b.ghost{background:#fff;color:var(--green-d);border:1.5px solid var(--green);margin-bottom:0}
 #msChat .ch-say{display:none;color:var(--green-d);font-weight:800}
 #msChat .ch-say.on{display:inline}
 #msChat .ch-vbar.bad{color:#8a3b3b;background:#fdeeee;cursor:pointer;font-weight:800}
@@ -4424,8 +4429,19 @@ if ('serviceWorker' in navigator) {
   /* ---------------- النسخة الاحتياطية: زرار واحد لكل حاجة ---------------- */
   function backupName() { return 'masareef-backup-' + todayISO() + '.json'; }
 
+  function backupJSON() {
+    var payload;
+    try { payload = JSON.parse(JSON.stringify(S)); } catch (e) { payload = S; }
+    try {
+      var k = gemKey();
+      if (k) payload._gem = k;                       /* مفتاح المساعد جوه النسخة */
+      var v = gemGet(LS_VOICE);
+      if (v) payload._voice = v;
+    } catch (e) { }
+    return JSON.stringify(payload, null, 2);
+  }
   function exportBackup() {
-    var json = JSON.stringify(S, null, 2);
+    var json = backupJSON();
     var name = backupName();
     try {
       var blob = new Blob([json], { type: 'application/json' });
@@ -4437,7 +4453,7 @@ if ('serviceWorker' in navigator) {
       a.click();
       a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-      toast('اتنزلت نسخة: ' + name);
+      toast(chatHasKey() ? 'اتنزلت النسخة — فيها مفتاح المساعد. خليها خاصة ومتنشرش.' : 'اتنزلت نسخة: ' + name);
     } catch (e) {
       openBackupSheet();
       toast('التحميل مش متاح هنا — انسخ النص من هنا');
@@ -4531,7 +4547,8 @@ if ('serviceWorker' in navigator) {
     if (!parsed || typeof parsed !== 'object' || !parsed.wallets || !parsed.txs) { toast('الملف مش نسخة من التطبيق'); return; }
     var nW = (parsed.wallets || []).length, nT = (parsed.txs || []).length;
     var last = (parsed.txs || []).slice().sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); })[0];
-    uiConfirm('استرجاع نسخة', 'النسخة فيها ' + nW + (nW === 1 ? ' خزنة' : ' خزن') + ' و' + nT + (nT === 1 ? ' حركة' : ' حركة') + (last ? ' (آخر حركة ' + fmtDay(last.date) + ')' : '') + '. البيانات الحالية هتتبدل بالنسخة دي. متأكد؟', 'استرجع', function () {
+    var withKey = !!parsed._gem;
+    uiConfirm('استرجاع نسخة', 'النسخة فيها ' + nW + (nW === 1 ? ' خزنة' : ' خزن') + ' و' + nT + (nT === 1 ? ' حركة' : ' حركة') + (last ? ' (آخر حركة ' + fmtDay(last.date) + ')' : '') + (withKey ? ' ومفتاح المساعد' : '') + '. البيانات الحالية هتتبدل بالنسخة دي. متأكد؟', 'استرجعه', function () {
       var pin = S.pin;
       save('استرجاع نسخة');
       S = fixState(parsed);
@@ -4540,8 +4557,18 @@ if ('serviceWorker' in navigator) {
       ui.month = thisMonth();
       ui.filter = { month: thisMonth(), wallet: 'all', type: 'all', cat: 'all', proj: 'all', q: '' };
       ui.view = 'home';
+      if (withKey) { try { gemSet(GEM_KEY_LS, String(parsed._gem)); gemSet(GEM_MODEL_LS, ''); } catch (e2) { } }
+      if (parsed._voice) { try { gemSet(LS_VOICE, String(parsed._voice)); } catch (e3) { } }
       render();
-      toast('رجعت البيانات: ' + nT + ' حركة');
+      try { voiceBarPaint(); } catch (e4) { }
+      if (withKey && document.getElementById('chBody')) {
+        try {
+          chatSetupDone();
+          autoSay = true;
+          chatPush('bot', 'رجع المفتاح ✓ — المساعد جاهز، ودي أول جملة بصوت.', true);
+        } catch (e5) { }
+      }
+      toast(withKey ? 'رجعت البيانات والمفتاح: ' + nT + ' حركة' : 'رجعت البيانات: ' + nT + ' حركة');
       showUndo();
     }, true);
   }
@@ -6130,6 +6157,32 @@ if ('serviceWorker' in navigator) {
     ttsNext();
   }
 
+  function chatSetupCard() {
+    var b = chatBody();
+    if (!b || document.getElementById('chSetup')) return;
+    var d = document.createElement('div');
+    d.className = 'ch-setup';
+    d.id = 'chSetup';
+    d.innerHTML =
+      '<b>محتاج مفتاح المساعد عشان أتكلم</b>' +
+      '<p>بياناتك وفواتيرك شغالة عادي من غيره. المفتاح بس هو اللي بيشغّل الصوت والأسئلة العامة.</p>' +
+      '<button type="button" class="ch-setup-b" data-setup="import">استرجع من ملف</button>' +
+      '<button type="button" class="ch-setup-b ghost" data-setup="paste">الصق المفتاح</button>';
+    d.addEventListener('click', function (ev) {
+      var t = ev.target.closest('[data-setup]');
+      if (!t) return;
+      if (t.dataset.setup === 'import') { try { startImport(); } catch (e) { } return; }
+      var box = document.getElementById('chKeyBox');
+      if (box) { box.classList.remove('hidden'); var ki = document.getElementById('chKeyIn'); if (ki) { try { ki.focus(); } catch (e) { } } }
+      chatFit(); chatScroll();
+    });
+    b.appendChild(d);
+    chatScroll();
+  }
+  function chatSetupDone() {
+    var d = document.getElementById('chSetup');
+    if (d && d.parentNode) d.parentNode.removeChild(d);
+  }
   function chatBody() { return document.getElementById('chBody'); }
   function chatScroll() {
     var b = chatBody();
@@ -6832,7 +6885,9 @@ if ('serviceWorker' in navigator) {
     if (chatTtsOn() && ttsPossible()) {
       setTimeout(function () { try { sayTarget = 'google'; chatSpeak(greet); } catch (e) { } }, 350);
     }
-    if (!chatHasKey()) chatPush('bot', 'مفتاح Gemini للأسئلة العامة بس — رصيدك ومصاريفك وتسجيل العمليات شغالين من غيره.\nتحطه من زرار المفتاح فوق، أو من الإعدادات ← المساعد.', false);
+    if (!chatHasKey()) {
+      try { chatSetupCard(); } catch (e) { }
+    }
     chatScroll();
 
     /* أول ما الشات يفتح: الترحيب بالصوت، وأول ما يخلص المايك يفتح لوحده */
@@ -6939,6 +6994,7 @@ if ('serviceWorker' in navigator) {
         gemSet(GEM_KEY_LS, v);
         gemSet(GEM_MODEL_LS, '');
         document.getElementById('chKeyBox').classList.add('hidden');
+        try { chatSetupDone(); } catch (e0) { }
         chatPush('bot', 'اتحفظ المفتاح على تليفونك. اسألني أي حاجة دلوقتي.', true);
         if (!chatTtsOn()) { chatTtsSet(true); var bt = document.getElementById('chTts'); if (bt) bt.innerHTML = CHAT_SPK_ON; }
         voiceBarPaint();
@@ -7003,7 +7059,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-40';
+  var APP_V = '2026-12-17-41';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
