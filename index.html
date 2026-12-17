@@ -6285,6 +6285,7 @@ if ('serviceWorker' in navigator) {
         '<b>الصق نسختك</b>' +
         '<p>في نسخة كروم: الإعدادات ← «انسخ كل بياناتي». هنا: دوس مطوّل في المربع ده واختار «لصق»، وبعدين «استورد».</p>' +
         '<textarea id="chPasteBox" dir="ltr" autocomplete="off" spellcheck="false" placeholder="{&quot;v&quot;:2, ...}"></textarea>' +
+        '<button type="button" class="ch-setup-b ghost" data-setup="clip">الصق من الحافظة</button>' +
         '<button type="button" class="ch-setup-b" data-setup="go">استورد</button>' +
         '<button type="button" class="ch-setup-b link" data-setup="back">رجوع</button>';
     } else if (chatSetupState === 'confirm') {
@@ -6316,6 +6317,19 @@ if ('serviceWorker' in navigator) {
       var what = t.dataset.setup;
       if (what === 'paste') { chatSetupState = 'paste'; chatSetupPaint(); var ta = document.getElementById('chPasteBox'); if (ta) { try { ta.focus(); } catch (e) { } } chatScroll(); return; }
       if (what === 'back') { chatSetupState = 'menu'; chatSetupParsed = null; chatSetupPaint(); chatScroll(); return; }
+      if (what === 'clip') {
+        var ta0 = document.getElementById('chPasteBox');
+        try {
+          if (!navigator.clipboard || !navigator.clipboard.readText) { toast('دوس مطوّل في المربع واختار «لصق»'); return; }
+          navigator.clipboard.readText().then(function (t) {
+            t = String(t || '');
+            if (!t.trim()) { toast('الحافظة فاضية — انسخ من كروم الأول'); return; }
+            if (ta0) ta0.value = t;
+            toast('اتلصق — دوس «استورد»');
+          }, function () { toast('دوس مطوّل في المربع واختار «لصق»'); });
+        } catch (e) { toast('دوس مطوّل في المربع واختار «لصق»'); }
+        return;
+      }
       if (what === 'go') {
         var box = document.getElementById('chPasteBox');
         var res = parseBackup(box ? box.value : '');
@@ -7253,7 +7267,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-46';
+  var APP_V = '2026-12-17-47';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
