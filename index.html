@@ -4574,17 +4574,23 @@ if ('serviceWorker' in navigator) {
     inp.onchange = function () {
       var f = inp.files && inp.files[0];
       if (!f) return;
+      var sz = Number(f.size || 0);
+      if (sz === 0) { toast('الملف اللي اخترته فاضي (٠ بايت) — جرّب تنزّله تاني من كروم'); return; }
       var r = new FileReader();
-      r.onload = function () { importBackupText(String(r.result || '')); };
-      r.onerror = function () { toast('مقدرناش نقرأ الملف'); };
-      r.readAsText(f);
+      r.onload = function () {
+        var txt = String(r.result || '');
+        if (!txt.trim()) { toast('مش قادر أقرا الملف — جرّب «الصق نص النسخة»'); return; }
+        importBackupText(txt);
+      };
+      r.onerror = function () { toast('مش قادر أقرا الملف — جرّب «الصق نص النسخة»'); };
+      try { r.readAsText(f); } catch (e) { toast('مش قادر أقرا الملف — جرّب «الصق نص النسخة»'); }
     };
     inp.click();
   }
 
   function importBackupText(raw) {
     raw = String(raw || '').trim();
-    if (!raw) { toast('الملف فاضي'); return; }
+    if (!raw) { toast('مفيش نص — الملف فاضي أو مش مقروء. جرّب «الصق نص النسخة»'); return; }
     var parsed;
     try { parsed = JSON.parse(raw); } catch (e) { toast('الملف مش نسخة صحيحة'); return; }
     if (!parsed || typeof parsed !== 'object' || !parsed.wallets || !parsed.txs) { toast('الملف مش نسخة من التطبيق'); return; }
@@ -7123,7 +7129,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-43';
+  var APP_V = '2026-12-17-44';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
