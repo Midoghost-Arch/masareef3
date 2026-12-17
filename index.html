@@ -57,6 +57,9 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--ink)}
 .brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:18px}
 .brand .mark{width:30px;height:30px;border-radius:10px;background:var(--green);display:grid;place-items:center}
 .brand .mark svg{width:17px;height:17px}
+.lock-boot{margin:2px 0 10px;font-size:13px;color:var(--muted);display:none}
+#lock.booting .lock-boot{display:block}
+#lock.booting .pad,#lock.booting .lock-forgot,#lock.booting .dots{opacity:.3;pointer-events:none}
 .brand .bv{font-style:normal;font-weight:600;font-size:10.5px;opacity:.6;margin-inline-start:6px;letter-spacing:.2px}
 .top-actions{margin-inline-start:auto;display:flex;gap:8px}
 .icon-btn{width:42px;height:42px;border-radius:14px;background:#fff;box-shadow:var(--shadow);display:grid;place-items:center}
@@ -711,7 +714,7 @@ if ('serviceWorker' in navigator) {
 <div id="app" dir="rtl" lang="ar">
 
   <!-- ============ LOCK ============ -->
-  <section id="lock">
+  <section id="lock" class="booting">
     <div class="lock-logo">
       <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7l2-3h14l2 3"/><circle cx="16" cy="13" r="1.6" fill="#fff" stroke="none"/></svg>
     </div>
@@ -722,6 +725,7 @@ if ('serviceWorker' in navigator) {
     </div>
     <button class="lock-bio hidden" id="bioBtn">افتح بالبصمة</button>
     <div class="lock-msg" id="lockMsg"></div>
+    <p class="lock-boot" id="bootNote">بيفتح… استنى ثانية</p>
     <div class="pad" id="pad">
       <button class="key" data-k="1">1</button>
       <button class="key" data-k="2">2</button>
@@ -6742,7 +6746,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-30';
+  var APP_V = '2026-12-17-31';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -6800,6 +6804,10 @@ if ('serviceWorker' in navigator) {
     } catch (e) { setInterval(postHeight, 600); }
     window.addEventListener('load', postHeight);
   }
+  try {
+    var lk0 = document.getElementById('lock');
+    if (lk0) lk0.classList.remove('booting');
+  } catch (e) { }
   showLock();
   render();
 })();
