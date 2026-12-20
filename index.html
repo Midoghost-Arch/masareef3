@@ -1379,6 +1379,7 @@ if ('serviceWorker' in navigator) {
       S.settings.netBlocked = false;
       saveQuiet();
       paintGoldLine(); paintPriceNumbers();
+      try { paintStripFx(); } catch (e) { }
       if (!silent) toast('الأسعار اتحدثت');
     }).catch(function () {
       S.settings.goldAuto = prevG && prevG.p24 ? { p24: prevG.p24, p21: prevG.p21, p18: prevG.p18, usdEgp: prevG.usdEgp, at: prevG.at, src: prevG.src, tried: Date.now(), ok: false } : null;
@@ -1386,6 +1387,7 @@ if ('serviceWorker' in navigator) {
       S.settings.netBlocked = true;
       saveQuiet();
       paintGoldLine(); paintPriceNumbers();
+      try { paintStripFx(); } catch (e) { }
       if (!silent) toast('مش قادر يجيب من النت — الأرقام دي آخر حاجة محفوظة');
     });
   }
@@ -3457,12 +3459,28 @@ if ('serviceWorker' in navigator) {
       '<p class="hint">الأرقام دي بتتحفظ على جهازك، فبتفضل ظاهرة حتى لو النت قطع. كروت «معايا» و«تحت البلاطة» بتتحسب بالأسعار دي، والأرقام اللي متسجلة نفسها مش بتتغير. الأسعار استرشادية.</p>';
   }
 
+  /* سطر مصدر الشريط — بيتعاد بناؤه لما سعر الدولار يوصل */
+  function stripSrcText() {
+    var f = fxData();
+    return (EG.data && EG.data.source ? esc('المصدر: ' + EG.data.source) : 'مفيش سعر سوق مصري متاح دلوقتي — التقدير العالمي في «الأسعار».') +
+      ' · الدولار: er-api.com' + (f.at ? ' · ' + arTime(f.at) : '') + (f.builtin ? ' · مش متأكد' : '');
+  }
+  /* الشريط بيترسم قبل ما سعر الدولار يوصل، فبنحدّثه في مكانه أول ما يجي */
+  function paintStripFx() {
+    var f = fxData();
+    var usd = (f.rates && f.rates.USD) ? f.rates.USD : 0;
+    var u = document.getElementById('psUsd');
+    if (u) u.textContent = usd ? num(usd) : '—';
+    var s = document.getElementById('psFxSrc');
+    if (s) s.innerHTML = stripSrcText();
+  }
+
   function pricesStripHTML() {
     var g = goldData(), f = fxData();
     var fresh = egFresh();
     var usd = (f.rates && f.rates.USD) ? f.rates.USD : 0;
-    function cell(k, v, u) {
-      return '<div class="ps-c"><span class="k">' + k + '</span><b class="num">' + v + '</b><span class="u">' + u + '</span></div>';
+    function cell(k, v, u, id) {
+      return '<div class="ps-c"><span class="k">' + k + '</span><b class="num"' + (id ? ' id="' + id + '"' : '') + '>' + v + '</b><span class="u">' + u + '</span></div>';
     }
     return '<section class="card ps" data-act="goPrices">' +
       '<div class="ps-head"><b>أسعار النهارده</b>' +
@@ -3472,13 +3490,12 @@ if ('serviceWorker' in navigator) {
         cell('عيار ٢١', (EG.data && g.p21) ? num(g.p21) : '—', 'ج.م / جرام') +
         cell('عيار ٢٤', (EG.data && g.p24) ? num(g.p24) : '—', 'ج.م / جرام') +
         cell('عيار ١٨', (EG.data && g.p18) ? num(g.p18) : '—', 'ج.م / جرام') +
-        cell('الدولار', usd ? num(usd) : '—', 'ج.م') +
+        cell('الدولار', usd ? num(usd) : '—', 'ج.م', 'psUsd') +
       '</div>' +
       '<p class="ps-src">' +
         (fresh ? '<b style="color:var(--green-d)">سعر النهارده</b>' : '<b style="color:var(--red)">غير مؤكد — السعر مش من النهارده</b>') +
         (EG.data ? esc(' · نُشر: ' + egPubText() + ' · ' + egFetchText()) : '') + '</p>' +
-      '<p class="ps-src">' + (EG.data && EG.data.source ? esc('المصدر: ' + EG.data.source) : 'مفيش سعر سوق مصري متاح دلوقتي — التقدير العالمي في «الأسعار».') +
-        ' · الدولار: er-api.com' + (f.at ? ' · ' + arTime(f.at) : '') + '</p>' +
+      '<p class="ps-src" id="psFxSrc">' + stripSrcText() + '</p>' +
       '</section>';
   }
 
@@ -7627,7 +7644,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-20-69';
+  var APP_V = '2026-12-20-70';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
