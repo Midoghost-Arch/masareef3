@@ -133,6 +133,7 @@ input,select,textarea{font-family:inherit;font-size:16px;color:var(--ink)}
 .ps-badge{font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 8px}
 .ps-badge.ok{background:var(--green-l);color:var(--green-d)}
 .ps-badge.warn{background:#fdeaea;color:var(--red)}
+.ps-badge.est{background:#fff3cd;color:#7a5c05}
 .ps-more{font-size:12.5px;font-weight:700;color:var(--green-d)}
 .ps-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .ps-c{background:#f7faf8;border:1px solid var(--line);border-radius:12px;padding:8px 4px;text-align:center;display:flex;flex-direction:column;gap:1px}
@@ -1219,8 +1220,10 @@ if ('serviceWorker' in navigator) {
 
   /* الأسعار الفعّالة: المحفوظ من آخر تحديث ناجح، وإلا الأسعار المبدئية المدمجة */
   /* أسعار السوق المصري: بتتقرأ من prices.json في نفس الموقع، وبتتحدث يوميًا */
-  var EG = { data: null, loading: false };
+  var EG = { data: null, loading: false, fetchedAt: 0 };
   try { var egSaved = LS && LS.getItem('masareef.eg'); if (egSaved) EG.data = JSON.parse(egSaved); } catch (e) { }
+  /* وقت ما التطبيق جاب الأسعار من النت — مختلف عن وقت نشر المصدر */
+  try { EG.fetchedAt = Number(LS && LS.getItem('masareef.egAt')) || 0; } catch (e) { }
   function egFresh() {
     if (!EG.data || !EG.data.gold) return false;
     return String(EG.data.date || '') === todayISO();
@@ -1228,6 +1231,21 @@ if ('serviceWorker' in navigator) {
   function egStamp() {
     if (!EG.data) return '';
     return 'سوق مصري · ' + (EG.data.source || '') + (EG.data.time ? ' · ' + EG.data.time : '');
+  }
+  /* وقت نشر السعر في المصدر (من الملف) — مش وقت ما التطبيق جابه */
+  function egPubText() {
+    if (!EG.data) return '';
+    return [EG.data.date ? fmtDay(EG.data.date) : '', EG.data.time || ''].filter(Boolean).join(' · ');
+  }
+  /* وقت ما التطبيق جاب الأسعار من النت على الجهاز ده */
+  function egFetchText() {
+    if (!EG.fetchedAt) return 'التطبيق لسه ما جابش سعر من النت على الجهاز ده';
+    var mins = Math.round((Date.now() - EG.fetchedAt) / 60000);
+    if (mins < 2) return 'التطبيق جابه دلوقتي';
+    if (mins < 60) return 'التطبيق جابه قبل ' + mins + ' دقيقة';
+    var hrs = Math.round(mins / 60);
+    if (hrs < 24) return 'التطبيق جابه قبل ' + hrs + ' ساعة';
+    return 'التطبيق جابه قبل ' + Math.round(hrs / 24) + ' يوم';
   }
   function loadEgPrices(done) {
     if (EG.loading) return;
@@ -1238,6 +1256,10 @@ if ('serviceWorker' in navigator) {
         EG.data = (j && j.gold) ? j : null;
         EG.loading = false;
         try { if (EG.data && LS) LS.setItem('masareef.eg', JSON.stringify(EG.data)); } catch (e) { }
+        if (EG.data) {
+          EG.fetchedAt = Date.now();
+          try { if (LS) LS.setItem('masareef.egAt', String(EG.fetchedAt)); } catch (e) { }
+        }
         paintGoldLine(); paintPriceNumbers();
         if (typeof render === 'function' && (ui.view === 'home' || ui.view === 'tools')) render();
         if (done) done(true);
@@ -1283,6 +1305,7 @@ if ('serviceWorker' in navigator) {
     var price = manual > 0 ? manual : g.p21;
     var line = 'سعر جرام عيار ٢١: ' + egp(price);
     line += g.builtin ? ' · سعر مبدئي محفوظ جوه التطبيق' : ' · آخر تحديث: ' + arTime(g.at);
+    line += ' · سعر استرشادي';
     if (pricesUnsure()) line += ' · غير مؤكد';
     else if (g.usdEgp) line += ' · الدولار ' + num(g.usdEgp) + ' ج.م';
     return line;
@@ -3420,8 +3443,9 @@ if ('serviceWorker' in navigator) {
       '<p class="hint" id="priceStamp" style="margin:0 2px 4px">' + stampText() + '</p>' +
       '<p class="hint' + (pricesUnsure() ? '' : ' hidden') + '" id="priceUnsure" style="margin:0 2px 8px;color:var(--red)">غير مؤكد — دي آخر أسعار محفوظة.</p>' +
       '<section class="card"><div class="card-head"><h2>الدهب في مصر (للجرام)</h2>' +
-        '<span class="spacer"></span><span class="c">' + (egFresh() ? 'اليوم' : 'غير مؤكد') + '</span></div>' + goldRows +
-      '<p class="hint" style="margin-bottom:0">' + (EG.data && EG.data.source ? 'المصدر: ' + esc(EG.data.source) + (EG.data.time ? ' · ' + esc(EG.data.time) : '') + (EG.data.date ? ' · ' + esc(fmtDay(EG.data.date)) : '') : 'مفيش سعر سوق مصري متاح دلوقتي.') +
+        '<span class="spacer"></span><span class="ps-badge est">سعر استرشادي</span><span class="c">' + (egFresh() ? 'اليوم' : 'غير مؤكد') + '</span></div>' + goldRows +
+      '<p class="hint" style="margin-bottom:0">' + (EG.data ? '<b>سعر استرشادي</b> — نُشر: ' + esc(egPubText()) + ' · ' + esc(egFetchText()) + '<br>' : '') +
+        (EG.data && EG.data.source ? 'المصدر: ' + esc(EG.data.source) + (EG.data.time ? ' · ' + esc(EG.data.time) : '') + (EG.data.date ? ' · ' + esc(fmtDay(EG.data.date)) : '') : 'مفيش سعر سوق مصري متاح دلوقتي.') +
         (egFresh() ? '' : '<br><b style="color:var(--red)">غير مؤكد</b> — الرقم ده مش من النهارده.') +
       '</p></section>' +
       '<p class="hint">التقدير العالمي (مش سعر السوق المصري): السعر العالمي × الدولار + هامش ' + esc(String(S.settings.goldMargin != null ? S.settings.goldMargin : 1.8)) + '٪ — بيتظبط من الإعدادات.</p>' +
@@ -3442,9 +3466,7 @@ if ('serviceWorker' in navigator) {
     }
     return '<section class="card ps" data-act="goPrices">' +
       '<div class="ps-head"><b>أسعار النهارده</b>' +
-        (fresh
-          ? '<span class="ps-badge ok">اليوم · ' + esc(EG.data.time || '') + '</span>'
-          : '<span class="ps-badge warn">غير مؤكد' + (EG.data && EG.data.date ? ' · ' + esc(fmtDay(EG.data.date)) : '') + '</span>') +
+        '<span class="ps-badge est">سعر استرشادي</span>' +
         '<span class="spacer"></span><span class="ps-more">التفاصيل ›</span></div>' +
       '<div class="ps-row">' +
         cell('عيار ٢١', (EG.data && g.p21) ? num(g.p21) : '—', 'ج.م / جرام') +
@@ -3452,7 +3474,10 @@ if ('serviceWorker' in navigator) {
         cell('عيار ١٨', (EG.data && g.p18) ? num(g.p18) : '—', 'ج.م / جرام') +
         cell('الدولار', usd ? num(usd) : '—', 'ج.م') +
       '</div>' +
-      '<p class="ps-src">' + (EG.data && EG.data.source ? esc('الدهب: ' + EG.data.source + (EG.data.time ? ' · ' + EG.data.time : '')) : 'مفيش سعر سوق مصري متاح دلوقتي — التقدير العالمي في «الأسعار».') +
+      '<p class="ps-src">' +
+        (fresh ? '<b style="color:var(--green-d)">سعر النهارده</b>' : '<b style="color:var(--red)">غير مؤكد — السعر مش من النهارده</b>') +
+        (EG.data ? esc(' · نُشر: ' + egPubText() + ' · ' + egFetchText()) : '') + '</p>' +
+      '<p class="ps-src">' + (EG.data && EG.data.source ? esc('المصدر: ' + EG.data.source) : 'مفيش سعر سوق مصري متاح دلوقتي — التقدير العالمي في «الأسعار».') +
         ' · الدولار: er-api.com' + (f.at ? ' · ' + arTime(f.at) : '') + '</p>' +
       '</section>';
   }
@@ -7602,7 +7627,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-20-66';
+  var APP_V = '2026-12-20-67';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
