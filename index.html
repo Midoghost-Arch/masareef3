@@ -1418,6 +1418,7 @@ if ('serviceWorker' in navigator) {
     }
     if (typeof SHEET_HOST !== 'undefined' && SHEET_HOST && SHEET_HOST.innerHTML) { SHEET_HOST.innerHTML = ''; return true; }
     if (ui.view === 'settings') { ui.view = 'home'; render(); window.scrollTo(0, 0); return true; }
+    if (ui.view === 'owes') { ui.view = 'home'; render(); window.scrollTo(0, 0); return true; }
     return false;
   }
   window.addEventListener('popstate', function () {
@@ -1819,6 +1820,7 @@ if ('serviceWorker' in navigator) {
       if (ui.view === 'home') VIEW.innerHTML = homeHTML();
       else if (ui.view === 'txs') VIEW.innerHTML = txsHTML();
       else if (ui.view === 'dues') VIEW.innerHTML = duesHTML();
+      else if (ui.view === 'owes') VIEW.innerHTML = owesHTML();
       else if (ui.view === 'tools') VIEW.innerHTML = toolsHTML();
       else if (ui.view === 'settings') VIEW.innerHTML = settingsHTML();
       else if (ui.view === 'report') VIEW.innerHTML = reportHTML();
@@ -2228,12 +2230,12 @@ if ('serviceWorker' in navigator) {
 
       '<div class="two-up">' +
         '<section class="card mini-card">' +
-          '<div class="card-head"><h2>فلوس ليا برا</h2></div>' +
+          '<div class="card-head"><h2>فلوس ليا برا</h2><span class="spacer"></span><button class="chip-btn" data-act="goOwes">التفاصيل</button></div>' +
           '<div class="mini-num pos">' + money(oweMe) + '</div>' +
           '<button class="btn-mini wide" data-act="addDue" data-dir="in">إضافة</button>' +
         '</section>' +
         '<section class="card mini-card">' +
-          '<div class="card-head"><h2>فلوس عليا</h2></div>' +
+          '<div class="card-head"><h2>فلوس عليا</h2><span class="spacer"></span><button class="chip-btn" data-act="goOwes">التفاصيل</button></div>' +
           '<div class="mini-num neg">' + money(iOwe) + '</div>' +
           '<button class="btn-mini wide" data-act="addDue" data-dir="out">إضافة</button>' +
         '</section>' +
@@ -3004,6 +3006,126 @@ if ('serviceWorker' in navigator) {
       '</section>';
   }
 
+  /* ---------------- شاشة «ليا كام وعليا كام» ----------------
+     نفس أرقام الرئيسية بالظبط: بتتجمع من السلف (S.dues) والالتزامات الثابتة (S.recurs)
+     اللي لسه ما اتسددتش. الإجمالي هنا بيتحسب من الصفوف نفسها مش رقم لوحده. */
+  function owesGroups(dir) {
+    var map = {}, order = [];
+    function slot(nm) {
+      var t = String(nm == null ? '' : nm).trim() || 'بدون اسم';
+      var k = t.toLowerCase();
+      if (!map[k]) { map[k] = { name: t, total: 0, count: 0, first: '', cash: 0, fixed: 0 }; order.push(k); }
+      return map[k];
+    }
+    (S.dues || []).forEach(function (d) {
+      if (d.dir !== dir || d.done) return;
+      var a = Number(d.amount) || 0;
+      var g = slot(d.person);
+      g.total += a; g.cash += a; g.count++;
+      if (d.date && (!g.first || d.date < g.first)) g.first = d.date;
+    });
+    return order.map(function (k) { return map[k]; }).sort(function (a, b) { return b.total - a.total; });
+  }
+  function owesFixed(dir) {
+    return (S.recurs || []).filter(function (r) {
+      return !r.done && (r.kind === 'out' ? 'out' : 'in') === dir;
+    }).sort(function (a, b) { return String(a.nextDue || '') < String(b.nextDue || '') ? -1 : 1; });
+  }
+  function owesDone(dir) {
+    var t = 0, c = 0;
+    (S.dues || []).forEach(function (d) { if (d.dir === dir && d.done) { t += Number(d.amount) || 0; c++; } });
+    (S.recurs || []).forEach(function (r) { if (r.done && (r.kind === 'out' ? 'out' : 'in') === dir) { t += Number(r.amount) || 0; c++; } });
+    return { total: t, count: c };
+  }
+  function owesTotal(dir) {
+    var t = sum(owesGroups(dir).map(function (g) { return g.total; }));
+    owesFixed(dir).forEach(function (r) { t += Number(r.amount) || 0; });
+    return t;
+  }
+  function owesWhen(iso) {
+    if (!iso) return '';
+    var d = daysUntil(iso);
+    if (d < 0) return 'فات ' + Math.abs(d) + ' يوم';
+    if (d === 0) return 'النهارده';
+    if (d === 1) return 'بكرة';
+    return 'بعد ' + d + ' يوم';
+  }
+  function owesPeopleHTML(list, dir) {
+    if (!list.length) return '<p class="empty-plain">مفيش حاجة مسجلة.</p>';
+    return list.map(function (g) {
+      var sub = [cnt(g.count), g.first ? fmtDay(g.first) : '', owesWhen(g.first)].filter(Boolean).join(' · ');
+      return '<div class="tx">' +
+        '<span class="ic ' + (dir === 'in' ? 'in' : 'out') + '">' + (dir === 'in' ? ICON.in : ICON.out) + '</span>' +
+        '<div class="b" style="flex:1;min-width:0"><b>' + esc(g.name) + '</b><span>' + esc(sub) + '</span></div>' +
+        '<span class="amt ' + (dir === 'in' ? 'pos' : 'neg') + '">' + money(g.total) + '</span>' +
+        '</div>';
+    }).join('');
+  }
+  function owesFixedHTML(list, dir) {
+    if (!list.length) return '<p class="empty-plain">مفيش التزامات ثابتة.</p>';
+    return list.map(function (r) {
+      var sub = [freqLabel(r.freq), r.nextDue ? fmtDay(r.nextDue) : '', owesWhen(r.nextDue)].filter(Boolean).join(' · ');
+      return '<div class="tx">' +
+        '<span class="ic ' + (dir === 'in' ? 'in' : 'out') + '">' + (dir === 'in' ? ICON.in : ICON.out) + '</span>' +
+        '<div class="b" style="flex:1;min-width:0"><b>' + esc(r.name) + '</b><span>' + esc(sub) + '</span></div>' +
+        '<span class="amt ' + (dir === 'in' ? 'pos' : 'neg') + '">' + money(r.amount) + '</span>' +
+        '</div>';
+    }).join('');
+  }
+  function owesHTML() {
+    var oweMe = owesTotal('in'), iOwe = owesTotal('out');
+    var net = oweMe - iOwe;
+    var gin = owesGroups('in'), gout = owesGroups('out');
+    var fin = owesFixed('in'), fout = owesFixed('out');
+    var din = owesDone('in'), dout = owesDone('out');
+    var inCount = gin.length + fin.length, outCount = gout.length + fout.length;
+    var doneCount = din.count + dout.count, doneTotal = din.total + dout.total;
+    var fmt = function (v) { return ui.hide ? '••••' : num(v); };
+
+    return brandBar() + topRowHTML() +
+      '<div class="page-head"><h1>ليا كام وعليا كام</h1><span class="spacer"></span>' +
+        '<button class="pill-btn" data-act="goDues">الالتزامات</button></div>' +
+
+      '<div class="two-up">' +
+        '<section class="card mini-card">' +
+          '<div class="card-head"><h2>ليا</h2></div>' +
+          '<div class="mini-num pos">' + money(oweMe) + '</div>' +
+          '<p class="hint" style="margin:0">' + (inCount ? cnt(inCount) : 'مفيش حاجة') + '</p>' +
+        '</section>' +
+        '<section class="card mini-card">' +
+          '<div class="card-head"><h2>عليا</h2></div>' +
+          '<div class="mini-num neg">' + money(iOwe) + '</div>' +
+          '<p class="hint" style="margin:0">' + (outCount ? cnt(outCount) : 'مفيش حاجة') + '</p>' +
+        '</section>' +
+      '</div>' +
+
+      '<section class="card">' +
+        '<div class="total-line"><span class="t ' + (net >= 0 ? 'pos' : 'neg') + '">' + fmt(Math.abs(net)) + ' ' + curSym() + '</span>' +
+          '<span class="c">' + (net >= 0 ? 'الصافي ليا' : 'الصافي عليا') + '</span></div>' +
+        '<p class="hint" style="margin:6px 2px 0">' +
+          (net >= 0
+            ? 'لو كل اللي عليه سدّد، هيبقى معاك زيادة ' + money(net) + ' بعد ما تسدّد اللي عليك.'
+            : 'لو سدّدت كل اللي عليك، هتطلع منك زيادة ' + money(Math.abs(net)) + ' بعد ما تقبض اللي ليك.') +
+        '</p>' +
+      '</section>' +
+
+      '<div class="hr-line"></div>' +
+      '<h2 style="font-size:18px;margin:8px 0 4px">ليا عند الناس</h2>' +
+      '<p class="hint" style="margin:0 2px 6px">سلف وفلوس دفعتها لحد</p>' +
+      owesPeopleHTML(gin, 'in') +
+      (fin.length ? '<p class="hint" style="margin:10px 2px 4px">دخل ثابت متوقع</p>' + owesFixedHTML(fin, 'in') : '') +
+
+      '<div class="hr-line"></div>' +
+      '<h2 style="font-size:18px;margin:8px 0 4px">عليا للناس</h2>' +
+      '<p class="hint" style="margin:0 2px 6px">فلوس خدتها من حد</p>' +
+      owesPeopleHTML(gout, 'out') +
+      (fout.length ? '<p class="hint" style="margin:10px 2px 4px">التزامات ثابتة</p>' + owesFixedHTML(fout, 'out') : '') +
+
+      (doneCount ? '<div class="hr-line"></div><p class="hint">اتسدد/خلص قبل كده: ' + cnt(doneCount) + ' — ' + money(doneTotal) + ' (مش داخلة في الأرقام اللي فوق).</p>' : '') +
+
+      '<p class="hint" style="margin-top:10px">الأرقام دي نفس اللي في الرئيسية — بتتجمع من السلف والالتزامات اللي لسه ما اتسددتش.</p>';
+  }
+
   function duesHTML() {
     var outs = (S.recurs || []).filter(function (r) { return r.kind === 'out'; }).sort(function (a, b) { return a.nextDue < b.nextDue ? -1 : 1; });
     var ins = (S.recurs || []).filter(function (r) { return r.kind === 'in'; }).sort(function (a, b) { return a.nextDue < b.nextDue ? -1 : 1; });
@@ -3024,6 +3146,7 @@ if ('serviceWorker' in navigator) {
     return brandBar() +
       topRowHTML() +
       '<div class="page-head"><h1>التزامات</h1><span class="spacer"></span>' +
+        '<button class="pill-btn" data-act="goOwes">ليا كام وعليا كام</button>' +
         '<button class="pill-btn" data-act="addRecur" data-kind="out">+ التزام جديد</button>' +
       '</div>' +
       monthSectionHTML() +
@@ -5180,6 +5303,10 @@ if ('serviceWorker' in navigator) {
       ui.view = 'settings'; render(); window.scrollTo(0, 0);
     } else if (act === 'goTxs') {
       ui.view = 'txs'; render(); window.scrollTo(0, 0);
+    } else if (act === 'goOwes') {
+      ui.view = 'owes'; render(); window.scrollTo(0, 0);
+    } else if (act === 'goDues') {
+      ui.view = 'dues'; render(); window.scrollTo(0, 0);
     } else if (act === 'insMode') {
       insMode = el.dataset.ins === 'y' ? 'y' : 'm';
       render();
@@ -7475,7 +7602,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-20-65';
+  var APP_V = '2026-12-20-66';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
