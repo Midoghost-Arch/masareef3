@@ -1481,6 +1481,7 @@ if ('serviceWorker' in navigator) {
   var bioGen = 0;
   var bioDone = false;     /* اتفتح بالبصمة خلاص — مفيش طلبات تانية */
   var bioDoneAt = 0;       /* وقت آخر فتح بالبصمة */
+  var unlockedAt = 0;      /* وقت آخر فتح للتطبيق — بنمنع أي reload بعده */
   function bioUnlock() {
     if (!bioEnabled() || bioDone) return Promise.resolve(false);
     if (bioPending) return bioPending;
@@ -1680,6 +1681,7 @@ if ('serviceWorker' in navigator) {
     document.getElementById('lock').classList.remove('hidden');
     pinBuf = '';
     firstPin = '';
+    bioShown = false;
     pinMode = S.pin ? 'enter' : 'set';
     paintLock();
     /* لو لسه فاتح بالبصمة من أقل من دقيقتين: منزعجوش — الأرقام ظاهرة وزر البصمة موجود */
@@ -1689,14 +1691,26 @@ if ('serviceWorker' in navigator) {
 
   /* البصمة هي الخيار الأول: بتطلع لوحدها، ولو فشلت بنعرض لوحة الأرقام */
   var bioAutoAt = 0;
+  var bioShown = false;    /* طلب بصمة واحد بس لكل شاشة قفل */
+  var bioFocusArmed = false;
   function autoBio() {
     /* محاولة في الخلفية: الشاشة والكيبورد شغالين عادي، ومفيش أي انتظار بيقفل حاجة */
     if (pinMode !== 'enter' || !bioEnabled()) return;
     if (document.getElementById('lock').classList.contains('hidden')) return;
+    if (bioShown) return;
     if (Date.now() - bioAutoAt < 1500) return;
     if (bioPending || bioDone) return;
     if (document.visibilityState && document.visibilityState !== 'visible') return;
+    /* لو الصفحة مش مركّزة، كروم بيلغي طلب البصمة فورًا — بنستنى التركيز بدل ما نعيد الطلب */
+    if (document.hasFocus && !document.hasFocus()) {
+      if (!bioFocusArmed) {
+        bioFocusArmed = true;
+        window.addEventListener('focus', function () { bioFocusArmed = false; setTimeout(autoBio, 200); });
+      }
+      return;
+    }
     bioAutoAt = Date.now();
+    bioShown = true;
     var bb = document.getElementById('bioBtn');
     if (bb) bb.classList.remove('hidden');
     bioUnlock().then(function (ok) {
@@ -1707,7 +1721,8 @@ if ('serviceWorker' in navigator) {
   }
   function hideLock() {
     document.getElementById('lock').classList.add('hidden');
-    if (pendingReload) { pendingReload = 0; try { sessionStorage.setItem('ms.reloadNext', '1'); } catch (e) { } }
+    unlockedAt = Date.now();
+    pendingReload = 0;
     try { chatMountFab(); } catch (e) { /* الشات لو وقع التطبيق بيفضل شغال */ }
     var uh2 = document.getElementById('undoHost');
     if (uh2) uh2.classList.remove('hidden');
@@ -7460,7 +7475,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-17-64';
+  var APP_V = '2026-12-20-65';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -7470,9 +7485,9 @@ if ('serviceWorker' in navigator) {
         try {
           var d = JSON.parse(x.responseText || '{}');
           if (d && d.v && d.v !== APP_V) {
-            if (window.__msReloaded) return;
-            window.__msReloaded = 1;
-            msSafeReload();
+            /* نسخة جديدة على السيرفر: مفيش reload — الـreload بيعيد شاشة القفل
+               ويعيد طلب البصمة (الطلب المزدوج). الصفحة بتتجاب من النت أول ما تتفتح. */
+            try { var vbN = document.getElementById('verBadge'); if (vbN) vbN.textContent = 'v' + shortVer() + ' · تحديث مع الفتحة الجاية'; } catch (e) { }
           }
         } catch (e) { }
       };
@@ -7510,10 +7525,8 @@ if ('serviceWorker' in navigator) {
         } catch (e) { }
       });
       navigator.serviceWorker.addEventListener('controllerchange', function () {
-        if (!hadController) return;          /* أول تثبيت: مفيش داعي reload يقطع البصمة */
-        if (window.__msReloaded) return;
-        window.__msReloaded = 1;
-        setTimeout(function () { msSafeReload(); }, 120);
+        /* مفيش reload هنا: أي reload بعد الفتح بيعيد القفل ويطلب البصمة تاني.
+           الصفحات بتتجاب من النت الأول، فالنسخة الجديدة بتشتغل مع الفتحة الجاية. */
       });
     }
   } catch (e) { }
