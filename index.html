@@ -861,7 +861,7 @@ if ('serviceWorker' in navigator) {
       settings: { goldPrice: 0, nisabGrams: 85, currency: 'ج.م', zakatOn: true, dailyReminder: false, goldAuto: null, fx: null, goldMargin: 1.8, netBlocked: false, secPrompted: false },
       goals: [],
       closedMonths: [],
-      sms: { on: true, auto: true, mine: [], map: {}, log: [], uncertain: [], rules: [], seen: [] },
+      sms: { on: true, auto: true, mine: [], map: {}, senders: {}, log: [], uncertain: [], rules: [], seen: [] },
       profile: { name: '', phone: '', instapay: '', instapayUrl: '', iban: '', bank: '' }
     };
   }
@@ -933,6 +933,7 @@ if ('serviceWorker' in navigator) {
     d.sms.seen = d.sms.seen || [];
     if (typeof d.sms.on !== 'boolean') d.sms.on = true;
     if (typeof d.sms.auto !== 'boolean') d.sms.auto = true;
+    if (!d.sms.senders || typeof d.sms.senders !== 'object') d.sms.senders = {};
     return d;
   }
 
@@ -3419,7 +3420,8 @@ if ('serviceWorker' in navigator) {
     { id: 'etisalat', re: /etisalat|اتصالات|e[\s-]?cash/i, name: 'اتصالات كاش', words: /اتصالات|etisalat/i },
     { id: 'orange', re: /orange|اورنج|اورانج/i, name: 'أورنج كاش', words: /اورنج|اورانج|orange/i },
     { id: 'we', re: /\bwe\b|we[\s-]?pay|المصريه للاتصالات/i, name: 'WE Pay', words: /we pay|\bwe\b/i },
-    { id: 'bank', re: /cib|nbe|banque|qnb|aaib|alexbank|adib|hsbc|faisal|credit|بنك|مصرف/i, name: 'بنك', words: /بنك|مصرف|bank/i }
+    { id: 'bank', re: /cib|nbe|banque|qnb|aaib|alexbank|adib|hsbc|faisal|credit|mashreq|enbd|emirates\s*nbd|baraka|suez|agricole|blom|بنك|مصرف/i, name: 'بنك', words: /بنك|مصرف|bank/i },
+    { id: 'wallet', re: /paymob|valu|valyou|souhoola|paypal/i, name: 'بوابة دفع', words: /paymob|valu|paypal/i }
   ];
   function smsProviderSender(sender) {
     var a = smsNorm(sender);
@@ -3509,8 +3511,25 @@ if ('serviceWorker' in navigator) {
   function smsDate(ts) { var d = new Date(ts || Date.now()); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   function smsWhen(ts) { var d = new Date(ts || Date.now()); return arTime(ts); }
 
-  /* اختيار الخزنة: رقم مربوط → اسم المزود → لو خزنة واحدة بس */
-  function smsWallet(r, dir) {
+  /* المُرسِل زي ما هو في الرسالة — بنخزنه ونعرضه، من غير ما نطلب من المستخدم يكتبه */
+  function smsSenderKey(sender) { return smsLc(sender).replace(/\s+/g, ' ').trim(); }
+  function smsSenderWallet(sender) {
+    var k = smsSenderKey(sender);
+    if (!k) return null;
+    var wid = (S.sms.senders || {})[k];
+    return wid ? walletById(wid) : null;
+  }
+  function smsSenderBind(sender, wid) {
+    var k = smsSenderKey(sender);
+    if (!k || !wid) return false;
+    S.sms.senders[k] = wid;
+    return true;
+  }
+
+  /* اختيار الخزنة: مرسل مربوط → رقم مربوط → اسم المزود (ممنوع التخمين) */
+  function smsWallet(r, dir, sender) {
+    var bw = smsSenderWallet(sender || (r && r.sender));
+    if (bw) return bw;
     var party = dir === 'in' ? r.to : r.from;
     var pn = String(party || '').replace(/[^0-9]/g, '');
     if (pn && S.sms.map[pn]) { var w = walletById(S.sms.map[pn]); if (w) return w; }
@@ -3550,11 +3569,26 @@ if ('serviceWorker' in navigator) {
     if (!raw || !raw.body) return;
     var id = raw.id || smsFp(raw.sender, raw.body, raw.ts);
     if (S.sms.seen.indexOf(id) > -1) return;
+    /* نفس الرسالة بوقتين مختلفين شوية (اللي وصلت لايف واللي اتقريت من الصندوق) = مكررة */
+    var dKey = smsNorm(raw.sender) + '|' + smsNorm(raw.body);
+    var dTs = Number(raw.ts) || Date.now();
+    var dDup = false;
+    var dPools = [S.sms.log || [], S.sms.uncertain || []];
+    for (var dpi = 0; dpi < dPools.length && !dDup; dpi++) {
+      for (var dpj = 0; dpj < dPools[dpi].length; dpj++) {
+        var dEx = dPools[dpi][dpj];
+        if (!dEx || dEx.undone) continue;
+        if (Math.abs((Number(dEx.ts) || 0) - dTs) > 180000) continue;
+        if (smsNorm(dEx.sender) + '|' + smsNorm(dEx.body) === dKey) { dDup = true; break; }
+      }
+    }
     S.sms.seen.push(id); if (S.sms.seen.length > 800) S.sms.seen.shift();
+    if (dDup) { saveQuiet(); return; }
     var r = smsParse(raw.sender, raw.body, raw.ts);
     if (r.kind === 'otp') { saveQuiet(); return; }
-    var senderKnown = !!smsProviderSender(raw.sender);
-    var w = r.ok ? smsWallet(r, r.direction) : null;
+    var senderBound = !!smsSenderWallet(raw.sender);
+    var senderKnown = !!smsProviderSender(raw.sender) || senderBound;
+    var w = r.ok ? smsWallet(r, r.direction, raw.sender) : null;
     if (!senderKnown) r.reasons.push('المرسل مش معروف');
     if (r.ok && !w) r.reasons.push('الخزنة مش متحددة');
     if (r.ok && S.sms.auto && senderKnown && w) {
@@ -3572,6 +3606,8 @@ if ('serviceWorker' in navigator) {
     var raw = null;
     try { if (window.MsNative && window.MsNative.pending) raw = JSON.parse(window.MsNative.pending() || '[]'); } catch (e) { raw = null; }
     if (!raw || !raw.length) return;
+    /* الميزة مقفولة: نسيب الرسايل في الطابور بدل ما نمسحها — مش بنضيّع حاجة */
+    if (!S.sms.on) return;
     var ids = [];
     raw.forEach(function (m) { ids.push(m.id); try { smsHandle(m); } catch (e) { } });
     try { if (window.MsNative && window.MsNative.ack) window.MsNative.ack(JSON.stringify(ids)); } catch (e) { }
@@ -3673,6 +3709,75 @@ if ('serviceWorker' in navigator) {
       closeSheet(); save('تعليم رسالة'); render(); toast('اتسجلت واتعلمت القاعدة');
     });
   }
+  /* ربط المُرسِل بخزنة — مرة واحدة، وبعدها رسايله بتتمشي لوحدها */
+  function smsSenderLabel(key) {
+    for (var i = 0; i < (S.sms.uncertain || []).length; i++) {
+      var u = S.sms.uncertain[i];
+      if (smsSenderKey(u.sender) === key && u.sender) return u.sender;
+    }
+    for (var j = 0; j < (S.sms.log || []).length; j++) {
+      var l = S.sms.log[j];
+      if (smsSenderKey(l.sender) === key && l.sender) return l.sender;
+    }
+    return key;
+  }
+  function smsBindSheet(key) {
+    key = String(key || '');
+    if (!key) return;
+    if (!S.wallets.length) { toast('ضيف خزنة الأول'); return; }
+    var label = smsSenderLabel(key);
+    var mine = (S.sms.uncertain || []).filter(function (u) { return smsSenderKey(u.sender) === key; });
+    var wopts = S.wallets.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('');
+    var sample = mine.length ? String(mine[0].body || '').slice(0, 160) : '';
+    openSheet('<h3>اربط المُرسِل بخزنة</h3>' +
+      '<div class="field"><label>المُرسِل (زي ما جاي في الرسالة)</label><div class="row" style="margin:0"><b class="num">' + esc(label) + '</b></div></div>' +
+      (sample ? '<div class="field"><label>نموذج من رسايله</label><div class="hint" style="margin:0;white-space:pre-wrap">' + esc(sample) + '</div></div>' : '') +
+      '<div class="field"><label>الخزنة اللي رسايله بتخصها</label><select id="smsBindWal">' + wopts + '</select></div>' +
+      '<p class="hint" style="margin:0 2px 8px">الربط بيتحفظ على تليفونك، وبعد كده كل رسايل المُرسِل ده بتتسجل لوحدها على الخزنة دي.</p>' +
+      '<button class="btn" id="smsBindSave">اربطه وسجّل رسايله (' + mine.length + ')</button>');
+    document.getElementById('smsBindSave').addEventListener('click', function () {
+      var wid = document.getElementById('smsBindWal').value;
+      if (!wid) { toast('اختار خزنة'); return; }
+      if (!smsSenderBind(label, wid)) { toast('مش عارف أقرا المُرسِل'); return; }
+      var done = smsApplyBinding(key);
+      closeSheet(); save('ربط مرسل'); render();
+      toast(done > 0 ? ('اتربط — واتسجلت ' + done + ' رسالة') : 'اتربط — مفيش رسالة كاملة تتسجل دلوقتي');
+    });
+  }
+  /* بيعالج كل رسايل المُرسِل المربوط: الكامل بيتسجل، والناقص بيفضل «مش متأكد» بسبب واضح */
+  function smsApplyBinding(key) {
+    var w = walletById((S.sms.senders || {})[key]);
+    if (!w) return 0;
+    var done = 0, keep = [];
+    (S.sms.uncertain || []).forEach(function (u) {
+      if (smsSenderKey(u.sender) !== key) { keep.push(u); return; }
+      var r = smsParse(u.sender, u.body, u.ts);
+      if (r.kind === 'otp') return;
+      if (r.ok) {
+        var rec = { id: uid(), at: Date.now(), sender: u.sender || '', body: u.body || '', ts: u.ts || Date.now(),
+                    amount: r.amount, dir: r.direction, from: r.from || '', to: r.to || '', provider: r.providerName || '',
+                    ref: r.ref || '', txIds: [], moveIds: [], undone: false };
+        var tx = { id: uid(), type: r.direction, cat: r.direction === 'in' ? 'تحويل وارد' : 'تحويل صادر', wallet: w.id,
+                   date: smsDate(u.ts), amount: r.amount,
+                   note: 'رسالة ' + (r.providerName || u.sender || 'تحويل') + (r.direction === 'in' ? ' من ' + (r.from || '—') : ' إلى ' + (r.to || '—')),
+                   created: Date.now(), auto: 1 };
+        S.txs.push(tx); rec.txIds.push(tx.id); rec.walletName = w.name;
+        S.sms.log.unshift(rec);
+        done++;
+      } else {
+        if (u.parsed && u.parsed.reasons) u.parsed.reasons = u.parsed.reasons.filter(function (x) { return x !== 'المرسل مش معروف'; });
+        keep.push(u);
+      }
+    });
+    while (S.sms.log.length > 200) S.sms.log.pop();
+    S.sms.uncertain = keep.slice(0, 60);
+    return done;
+  }
+  function smsUnbind(key) {
+    if (!(S.sms.senders || {})[key]) return;
+    delete S.sms.senders[key];
+    save('فك ربط مرسل'); render(); toast('اتفك الربط');
+  }
   function smsKeyword(body) {
     var t = smsNorm(body).replace(/\d+/g, ' ').replace(/[^\u0621-\u064Aa-zA-Z\s]/g, ' ').split(/\s+/).filter(function (w) { return w.length >= 4; });
     t.sort(function (a, b) { return b.length - a.length; });
@@ -3710,6 +3815,18 @@ if ('serviceWorker' in navigator) {
   function smsDiag() {
     try { return (window.MsNative && window.MsNative.diag) ? JSON.parse(window.MsNative.diag()) : null; } catch (e) { return null; }
   }
+  function smsBackfillInfo() {
+    try { return (window.MsNative && window.MsNative.backfillInfo) ? JSON.parse(window.MsNative.backfillInfo()) : null; } catch (e) { return null; }
+  }
+  function smsBackfillLine(d) {
+    var b = (d && d.bf) ? d.bf : smsBackfillInfo();
+    if (!b) return 'مش متاحة في النسخة دي';
+    if (b.running) return 'شغالة دلوقتي…';
+    if (!b.done) return 'لسه ما اشتغلتش';
+    var t = 'قريت ' + (b.scanned || 0) + ' · تحويلات ' + (b.matched || 0) + ' · اتضاف ' + (b.added || 0);
+    if (b.err) t += ' · ' + b.err;
+    return t;
+  }
   function smsAgo(ts) {
     if (!ts) return 'ولا مرة';
     var m = Math.round((Date.now() - ts) / 60000);
@@ -3739,6 +3856,8 @@ if ('serviceWorker' in navigator) {
       line('صلاحية الرسايل', d.smsGranted ? 'ممنوحة ✓' : 'مرفوضة ✗', !!d.smsGranted) +
       line('مستقبل الرسايل مسجل', d.receiverDeclared ? 'مسجل ✓' : 'مش مسجل ✗', !!d.receiverDeclared) +
       line('رسايل في الطابور', d.queue, null) +
+      line('صلاحية قراءة الصندوق', d.readSmsGranted ? 'ممنوحة ✓' : 'مرفوضة ✗', d.readSmsGranted === undefined ? null : !!d.readSmsGranted) +
+      line('قراءة الرسايل القديمة', smsBackfillLine(d), null) +
       line('آخر مرة الـreceiver اشتغل', smsAgo(d.lastFire), null) +
       (info[0] ? line('آخر نتيجة', info[0] + (info[1] === 'true' ? ' ✓ ' : ' ✗ ') + (info[2] || ''), info[1] === 'true') : '') +
       line('إشعارات المحافظ', d.notifEnabled ? 'مفعّلة' : 'مش مفعّلة', null) +
@@ -3771,8 +3890,12 @@ if ('serviceWorker' in navigator) {
       return '<div class="due-card"><div class="due-top"><b>' + esc(u.sender || 'مرسل غير معروف') + '</b><span class="due-sub">' + esc(smsWhen(u.ts)) + '</span></div>' +
         '<div class="due-sub" style="margin:6px 0">' + esc(u.body) + '</div>' +
         ((u.parsed && u.parsed.reasons && u.parsed.reasons.length) ? '<div class="due-meta"><span>' + esc(u.parsed.reasons.join(' · ')) + '</span></div>' : '') +
-        '<div class="due-actions"><button class="btn-mini" data-act="smsTeach" data-id="' + u.id + '" style="background:var(--green);color:#fff;border-color:var(--green)">علّمني</button>' +
-        '<button class="btn-mini" data-act="smsDismiss" data-id="' + u.id + '">تجاهل</button></div></div>';
+        '<div class="due-actions">' +
+          (!smsProviderSender(u.sender) && !smsSenderWallet(u.sender)
+            ? '<button class="btn-mini" data-act="smsBind" data-key="' + esc(smsSenderKey(u.sender)) + '" style="background:var(--green);color:#fff;border-color:var(--green)">اربطه بخزنة</button>'
+            : '') +
+          '<button class="btn-mini" data-act="smsTeach" data-id="' + u.id + '">علّمني</button>' +
+          '<button class="btn-mini" data-act="smsDismiss" data-id="' + u.id + '">تجاهل</button></div></div>';
     }).join('') : '<p class="empty-plain">مفيش رسايل محتاجة مراجعة.</p>';
     var nums = (S.sms.mine || []).map(function (n) {
       var w = S.sms.map[String(n).replace(/[^0-9]/g, '')] ? walletById(S.sms.map[String(n).replace(/[^0-9]/g, '')]) : null;
@@ -3780,6 +3903,12 @@ if ('serviceWorker' in navigator) {
         '<button class="icon-btn" style="width:32px;height:32px;border-radius:10px" data-act="smsDelNum" data-num="' + esc(n) + '">✕</button></div>';
     }).join('');
 
+    var boundKeys = Object.keys(S.sms.senders || {});
+    var boundHTML = boundKeys.map(function (k) {
+      var w = walletById(S.sms.senders[k]);
+      return '<div class="row"><span class="nm"><b class="num">' + esc(smsSenderLabel(k)) + '</b><span>' + esc(w ? w.name : 'خزنة ممسوحة') + '</span></span>' +
+        '<button class="icon-btn" style="width:32px;height:32px;border-radius:10px" data-act="smsUnbind" data-key="' + esc(k) + '">✕</button></div>';
+    }).join('');
     return brandBar() + topRowHTML() +
       '<div class="page-head"><h1>تحويلات من الرسايل</h1><span class="spacer"></span>' +
         '<button class="pill-btn" data-act="smsShare">ابعت نماذج</button></div>' +
@@ -3795,6 +3924,8 @@ if ('serviceWorker' in navigator) {
           : (smsBridge.inApp
               ? '<p class="hint" style="color:var(--red)"><b>إنت جوه التطبيق، بس الجسر مش موجود</b> — يعني النسخة المثبتة قديمة ومفيهاش قراءة الرسايل. ثبّت آخر نسخة من التطبيق (بياناتك مش هتتأثر).</p>'
               : '<p class="hint">الميزة دي شغالة في نسخة الأندرويد بس — افتحها من التطبيق المثبّت.</p>')) +
+        (hasNative && granted ? '<button class="btn-mini wide" data-act="smsBackfill" style="margin-top:8px">اقرا الرسايل القديمة</button>' +
+          '<p class="hint" style="margin:6px 2px 0">بيمشي على رسايل آخر ٣٠ يوم اللي شكلها تحويل — بنفس الشروط (مرسل معروف + خزنة محددة)، والباقي بيروح «مش متأكد». مفيش تكرار.</p>' : '') +
         '<button class="btn-mini wide" data-act="smsNotif" style="margin-top:8px">تفعيل قراءة إشعارات المحافظ (اختياري)</button>' +
       '</section>' +
       '<div class="hr-line"></div>' +
@@ -3804,6 +3935,8 @@ if ('serviceWorker' in navigator) {
       '<h2 style="font-size:18px;margin:8px 0 4px">السجل <span class="hint">(' + log.length + ')</span></h2>' +
       '<p class="hint" style="margin:0 2px 6px">كل تحويل اتسجل تلقائي — تقدر تشيله في أي وقت.</p>' + logHTML +
       '<div class="hr-line"></div>' +
+      '<h2 style="font-size:18px;margin:8px 0 4px">مرسلين مربوطين <span class="hint">(' + boundKeys.length + ')</span></h2>' +
+      '<p class="hint" style="margin:0 2px 6px">مُرسِلين اتربطوا بخزنة مرة واحدة — رسايلهم بتتسجل لوحدها.</p>' + (boundHTML || '<p class="empty-plain">مفيش مرسلين مربوطين.</p>') +
       '<h2 style="font-size:18px;margin:8px 0 4px">أرقامي</h2>' +
       '<p class="hint" style="margin:0 2px 6px">الرقم اللي بيوصلك عليه التحويل — عشان التطبيق يعرف الخزنة.</p>' + (nums || '<p class="empty-plain">مفيش أرقام.</p>') +
       '<div class="inline-add" style="margin-top:8px"><input id="smsNum" type="text" inputmode="tel" placeholder="01xxxxxxxxx"><select id="smsNumWal" style="max-width:45%">' +
@@ -5791,6 +5924,10 @@ if ('serviceWorker' in navigator) {
       smsUndo(el.dataset.id);
     } else if (act === 'smsTeach') {
       smsTeachSheet(el.dataset.id);
+    } else if (act === 'smsBind') {
+      smsBindSheet(el.dataset.key);
+    } else if (act === 'smsUnbind') {
+      smsUnbind(el.dataset.key);
     } else if (act === 'smsDismiss') {
       smsDismiss(el.dataset.id);
     } else if (act === 'smsShare') {
@@ -5804,6 +5941,19 @@ if ('serviceWorker' in navigator) {
         setTimeout(function () { try { smsDrain(); } catch (e) { } render(); }, 400);
         toast('اتبعتت رسالة اختبار — شوف السجل');
       } catch (e) { toast('الاختبار مش متاح'); }
+    } else if (act === 'smsBackfill') {
+      try {
+        if (!(window.MsNative && window.MsNative.backfillSms)) { toast('الجسر مش موجود'); return; }
+        window.MsNative.backfillSms();
+        toast('بقرا رسايل آخر ٣٠ يوم…');
+        var btries = 0;
+        var bt = setInterval(function () {
+          btries++;
+          try { smsDrain(); } catch (e) { }
+          var bi = smsBackfillInfo();
+          if ((bi && !bi.running && btries > 1) || btries > 14) { clearInterval(bt); try { render(); } catch (e) { } }
+        }, 700);
+      } catch (e) { toast('مش متاح'); }
     } else if (act === 'smsOpenSettings') {
       try { if (window.MsNative && window.MsNative.openAppSettings) window.MsNative.openAppSettings(); } catch (e) { toast('مش متاح'); }
     } else if (act === 'smsToggleAuto') {
@@ -8123,7 +8273,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-21-74';
+  var APP_V = '2026-12-21-75';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
