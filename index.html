@@ -861,6 +861,7 @@ if ('serviceWorker' in navigator) {
       settings: { goldPrice: 0, nisabGrams: 85, currency: 'ج.م', zakatOn: true, dailyReminder: false, goldAuto: null, fx: null, goldMargin: 1.8, netBlocked: false, secPrompted: false },
       goals: [],
       closedMonths: [],
+      sms: { on: true, auto: true, mine: [], map: {}, log: [], uncertain: [], rules: [], seen: [] },
       profile: { name: '', phone: '', instapay: '', instapayUrl: '', iban: '', bank: '' }
     };
   }
@@ -923,6 +924,15 @@ if ('serviceWorker' in navigator) {
     d.goals = d.goals || [];
     d.closedMonths = d.closedMonths || [];
     d.profile = d.profile || { name: '', phone: '', instapay: '', instapayUrl: '', iban: '', bank: '' };
+    d.sms = d.sms || { on: true, auto: true, mine: [], map: {}, log: [], uncertain: [], rules: [], seen: [] };
+    d.sms.mine = d.sms.mine || [];
+    d.sms.map = d.sms.map || {};
+    d.sms.log = d.sms.log || [];
+    d.sms.uncertain = d.sms.uncertain || [];
+    d.sms.rules = d.sms.rules || [];
+    d.sms.seen = d.sms.seen || [];
+    if (typeof d.sms.on !== 'boolean') d.sms.on = true;
+    if (typeof d.sms.auto !== 'boolean') d.sms.auto = true;
     return d;
   }
 
@@ -1754,6 +1764,7 @@ if ('serviceWorker' in navigator) {
     if (uh2) uh2.classList.remove('hidden');
     document.getElementById('main').classList.remove('hidden');
     try { fetchGold(false, true); } catch (e) { /* أوفلاين: نحتفظ بآخر سعر */ }
+    try { smsDrain(); } catch (e) { }
     try { loadEgPrices(); } catch (e) { }
   }
   function paintLock() {
@@ -1846,6 +1857,7 @@ if ('serviceWorker' in navigator) {
       else if (ui.view === 'txs') VIEW.innerHTML = txsHTML();
       else if (ui.view === 'dues') VIEW.innerHTML = duesHTML();
       else if (ui.view === 'owes') VIEW.innerHTML = owesHTML();
+      else if (ui.view === 'sms') VIEW.innerHTML = smsHTML();
       else if (ui.view === 'tools') VIEW.innerHTML = toolsHTML();
       else if (ui.view === 'settings') VIEW.innerHTML = settingsHTML();
       else if (ui.view === 'report') VIEW.innerHTML = reportHTML();
@@ -2265,6 +2277,15 @@ if ('serviceWorker' in navigator) {
           '<button class="btn-mini wide" data-act="addDue" data-dir="out">إضافة</button>' +
         '</section>' +
       '</div>' +
+
+      '<section class="card">' +
+        '<div class="card-head"><h2>تحويلات من الرسايل</h2><span class="spacer"></span>' +
+          '<button class="chip-btn" data-act="goSms">التفاصيل</button></div>' +
+        '<div class="total-line"><span class="t">' + ((S.sms.log || []).length) + '</span><span class="c">اتسجلت تلقائي</span></div>' +
+        ((S.sms.uncertain || []).length
+          ? '<button class="btn-mini wide" data-act="goSms" style="background:#fff3cd;color:#7a5c05">' + (S.sms.uncertain.length) + ' رسالة محتاجة مراجعة</button>'
+          : '<p class="hint" style="margin:0">مفيش رسايل محتاجة مراجعة.</p>') +
+      '</section>' +
 
       '<section class="card">' +
         '<div class="card-head"><h2>الكريدت</h2><span class="spacer"></span>' +
@@ -3380,6 +3401,300 @@ if ('serviceWorker' in navigator) {
              '<p class="hint" style="margin:8px 0 0">بيتنسخ للحافظة — الصقه في تطبيق تاني (زي نسخة الـAPK) وهو هيشتغل على طول.</p>' : '') +
       '<p class="hint">بتجيبه من Google AI Studio (aistudio.google.com/apikey). بيتخزن على تليفونك بس ومش بيتبعت لحد غير جوجل، وتقدر تمسحه في أي وقت.</p></section>' +
       '<section class="card"><div class="card-head"><h2>صوت القراءة</h2></div>' + voicePickerHTML() + '</section>';
+  }
+
+  /* ================= تحويلات من الرسايل (SMS / إشعارات) ================= */
+  var SMS_AR = { '٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9','۰':'0','۱':'1','۲':'2','۳':'3','۴':'4','۵':'5','۶':'6','۷':'7','۸':'8','۹':'9' };
+  function smsNorm(x) {
+    var t = String(x == null ? '' : x);
+    t = t.replace(/[٠-٩۰-۹]/g, function (d) { return SMS_AR[d] || d; });
+    t = t.replace(/[\u064B-\u0652\u0670\u0640]/g, '');
+    t = t.replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+    return t.replace(/\s+/g, ' ').trim();
+  }
+  function smsLc(x) { return smsNorm(x).toLowerCase(); }
+  var SMS_PROVIDERS = [
+    { id: 'instapay', re: /instapay|انستا\s*باي|انستاباي/i, name: 'إنستا باي', words: /انستا|instapay/i },
+    { id: 'vodafone', re: /vodafone|فودافون|vf[\s-]?cash/i, name: 'فودافون كاش', words: /فودافون|vodafone/i },
+    { id: 'etisalat', re: /etisalat|اتصالات|e[\s-]?cash/i, name: 'اتصالات كاش', words: /اتصالات|etisalat/i },
+    { id: 'orange', re: /orange|اورنج|اورانج/i, name: 'أورنج كاش', words: /اورنج|اورانج|orange/i },
+    { id: 'we', re: /\bwe\b|we[\s-]?pay|المصريه للاتصالات/i, name: 'WE Pay', words: /we pay|\bwe\b/i },
+    { id: 'bank', re: /cib|nbe|banque|qnb|aaib|alexbank|adib|hsbc|faisal|credit|بنك|مصرف/i, name: 'بنك', words: /بنك|مصرف|bank/i }
+  ];
+  function smsProvider(sender, body) {
+    var a = smsNorm(sender), b = smsNorm(body);
+    for (var i = 0; i < SMS_PROVIDERS.length; i++) if (SMS_PROVIDERS[i].re.test(a)) return SMS_PROVIDERS[i];
+    for (var j = 0; j < SMS_PROVIDERS.length; j++) if (SMS_PROVIDERS[j].re.test(b)) return SMS_PROVIDERS[j];
+    return null;
+  }
+  function smsIsOtp(body) {
+    var t = smsLc(body);
+    if (/(otp|one[\s-]?time|رمز\s*(التحقق|التاكيد|التفعيل)|كود\s*(التحقق|التاكيد|التفعيل|سري)|لا\s*تشارك)/.test(t)) return true;
+    if (/\b\d{4,8}\b/.test(t) && /(كود|رمز|code)/.test(t) && !/(جنيه|ج\.م|egp|تحويل|مبلغ)/.test(t)) return true;
+    return false;
+  }
+  var SMS_CUR = '(جنيه|جنيها|ج\\.م|جم|egp|le|pounds?)';
+  function smsToNum(x) { var v = String(x).replace(/,/g, ''); var n = Number(v); return isFinite(n) ? n : null; }
+  function smsAmount(t) {
+    var m = t.match(new RegExp('(\\d[\\d,\\.]*)\\s*' + SMS_CUR, 'i'));
+    if (m) return { value: smsToNum(m[1]), currency: m[2] };
+    m = t.match(/(?:مبلغ|بمبلغ|cash|amount)\s*:?\s*(\d[\d,\.]*)/i);
+    if (m) return { value: smsToNum(m[1]), currency: '' };
+    return null;
+  }
+  function smsDir(t) {
+    var out = /(تم\s*(خصم|سحب)|خصم|سحب|دفعت|تم\s*الدفع|مدفوع|حولت|debit|withdraw|sent|paid)/i.test(t);
+    var inn = /(استلمت|تم\s*(استلام|اضافه|ايداع)|ايداع|اضيف|دخل|وصل|credit|received|deposit)/i.test(t);
+    if (out && !inn) return 'out';
+    if (inn && !out) return 'in';
+    return null;
+  }
+  function smsPhones(t) {
+    var out = [], m, re = /(?:\+?20)?0?1[0125]\d{8}/g;
+    while ((m = re.exec(t)) !== null) {
+      var p = m[0].replace(/^\+?20/, '0');
+      if (p.charAt(0) !== '0') p = '0' + p;
+      if (out.indexOf(p) < 0) out.push(p);
+    }
+    return out;
+  }
+  function smsMask(t) { var m = t.match(/(\*{2,}\d{3,4}|\d{4}\s*\*{2,}\s*\d{2,4}|x{2,}\d{3,4})/i); return m ? m[1].replace(/\s+/g, '') : ''; }
+  function smsRef(t) { var m = t.match(/(?:رقم\s*العمليه|رقم\s*المرجع|المرجع|مرجع|ref(?:erence)?|transaction\s*(?:id|no)?)\D{0,12}([A-Za-z0-9\-]{4,})/i); return m ? m[1] : ''; }
+  function smsBalance(t) { var m = t.match(new RegExp('(?:رصيدك|الرصيد|رصيد\\s*الحساب|balance)\\D{0,20}(\\d[\\d,\\.]*)\\s*' + SMS_CUR + '?', 'i')); if (!m) return null; var v = smsToNum(m[1]); return isFinite(v) ? v : null; }
+  function smsMineNums() {
+    var out = (S.sms.mine || []).slice();
+    if (S.profile && S.profile.phone && out.indexOf(S.profile.phone) < 0) out.push(S.profile.phone);
+    return out.map(function (x) { return String(x).replace(/[^0-9]/g, ''); }).filter(Boolean);
+  }
+  function smsParse(sender, body, ts) {
+    var t = smsNorm(body);
+    var r = { ok: false, kind: 'unknown', provider: '', providerName: '', amount: null, currency: '', direction: null,
+              from: '', to: '', phones: [], ref: '', balance: null, sender: String(sender || ''), body: String(body || ''), ts: ts || Date.now(), reasons: [] };
+    if (smsIsOtp(body)) { r.kind = 'otp'; return r; }
+    var p = smsProvider(sender, body);
+    if (p) { r.provider = p.id; r.providerName = p.name; }
+    var a = smsAmount(t);
+    if (a && a.value > 0) { r.amount = a.value; r.currency = a.currency || 'جنيه'; } else r.reasons.push('مفيش مبلغ واضح');
+    var d = smsDir(t);
+    if (d) r.direction = d; else r.reasons.push('الاتجاه مش واضح');
+    r.phones = smsPhones(t);
+    r.ref = smsRef(t);
+    r.balance = smsBalance(t);
+    var mask = smsMask(t);
+    if (r.phones.length >= 2) { r.from = r.phones[0]; r.to = r.phones[1]; }
+    else if (r.phones.length === 1) { if (r.direction === 'out') r.from = r.phones[0]; else if (r.direction === 'in') r.to = r.phones[0]; }
+    if (mask) { if (r.direction === 'out' && !r.from) r.from = mask; if (r.direction === 'in' && !r.to) r.to = mask; }
+    /* أرقام محمود بتحسم الاتجاه */
+    var mine = smsMineNums();
+    if (mine.length) {
+      var fn = String(r.from).replace(/[^0-9]/g, ''), tn = String(r.to).replace(/[^0-9]/g, '');
+      var fm = fn && mine.indexOf(fn) > -1, tm = tn && mine.indexOf(tn) > -1;
+      if (fm && !tm) r.direction = 'out';
+      else if (tm && !fm) r.direction = 'in';
+    }
+    r.ok = !!(r.amount && r.direction);
+    r.kind = r.ok ? 'transfer' : 'uncertain';
+    return r;
+  }
+  function smsFp(sender, body, ts) {
+    var str = smsNorm(sender) + '|' + smsNorm(body) + '|' + String(ts || 0), h = 5381;
+    for (var i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+    return 'q' + h.toString(36) + '_' + str.length;
+  }
+  function smsDate(ts) { var d = new Date(ts || Date.now()); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function smsWhen(ts) { var d = new Date(ts || Date.now()); return arTime(ts); }
+
+  /* اختيار الخزنة: رقم مربوط → اسم المزود → لو خزنة واحدة بس */
+  function smsWallet(r, dir) {
+    var party = dir === 'in' ? r.to : r.from;
+    var pn = String(party || '').replace(/[^0-9]/g, '');
+    if (pn && S.sms.map[pn]) { var w = walletById(S.sms.map[pn]); if (w) return w; }
+    if (r.provider) {
+      var pv = SMS_PROVIDERS.filter(function (x) { return x.id === r.provider; })[0];
+      if (pv) {
+        for (var i = 0; i < S.wallets.length; i++) if (pv.words.test(S.wallets[i].name)) return S.wallets[i];
+      }
+    }
+    if (S.wallets.length === 1) return S.wallets[0];
+    return null;
+  }
+
+  function smsPost(r, raw) {
+    var date = smsDate(raw.ts);
+    var rec = { id: uid(), at: Date.now(), sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(),
+                amount: r.amount, dir: r.direction, from: r.from || '', to: r.to || '',
+                provider: r.providerName || '', ref: r.ref || '', txIds: [], moveIds: [], undone: false };
+    var w = smsWallet(r, r.direction);
+    if (!w) { rec.reason = 'مش عارف الخزنة'; return { rec: rec, ok: false }; }
+    var note = 'رسالة ' + (r.providerName || 'تحويل') + (r.direction === 'in' ? ' من ' + (r.from || '—') : ' إلى ' + (r.to || '—'));
+    var tx = { id: uid(), type: r.direction, cat: r.direction === 'in' ? 'تحويل وارد' : 'تحويل صادر', wallet: w.id, date: date, amount: r.amount, note: note, created: Date.now(), auto: 1 };
+    S.txs.push(tx); rec.txIds.push(tx.id); rec.walletName = w.name;
+    return { rec: rec, ok: true };
+  }
+
+  function smsUndo(id) {
+    var rec = null;
+    for (var i = 0; i < S.sms.log.length; i++) if (S.sms.log[i].id === id) rec = S.sms.log[i];
+    if (!rec || rec.undone) return;
+    (rec.txIds || []).forEach(function (tid) { S.txs = S.txs.filter(function (t) { return t.id !== tid; }); });
+    (rec.moveIds || []).forEach(function (mid) { S.moves = S.moves.filter(function (m) { return m.id !== mid; }); });
+    rec.undone = true;
+    save('تراجع عن تحويل'); render(); toast('اتشال — الأرصدة رجعت زي ما كانت');
+  }
+
+  function smsHandle(raw) {
+    if (!S.sms.on) return;
+    if (!raw || !raw.body) return;
+    var id = raw.id || smsFp(raw.sender, raw.body, raw.ts);
+    if (S.sms.seen.indexOf(id) > -1) return;
+    S.sms.seen.push(id); if (S.sms.seen.length > 800) S.sms.seen.shift();
+    var r = smsParse(raw.sender, raw.body, raw.ts);
+    if (r.kind === 'otp') { saveQuiet(); return; }
+    if (r.ok && S.sms.auto) {
+      var res = smsPost(r, raw);
+      if (res.ok) { S.sms.log.unshift(res.rec); if (S.sms.log.length > 200) S.sms.log.pop(); }
+      else { r.reasons.push(res.rec.reason || 'مش عارف الخزنة'); S.sms.uncertain.unshift({ id: id, sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(), parsed: r, at: Date.now() }); }
+    } else {
+      S.sms.uncertain.unshift({ id: id, sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(), parsed: r, at: Date.now() });
+    }
+    if (S.sms.uncertain.length > 60) S.sms.uncertain.length = 60;
+    saveQuiet();
+  }
+
+  function smsDrain() {
+    var raw = null;
+    try { if (window.MsNative && window.MsNative.pending) raw = JSON.parse(window.MsNative.pending() || '[]'); } catch (e) { raw = null; }
+    if (!raw || !raw.length) return;
+    var ids = [];
+    raw.forEach(function (m) { ids.push(m.id); try { smsHandle(m); } catch (e) { } });
+    try { if (window.MsNative && window.MsNative.ack) window.MsNative.ack(JSON.stringify(ids)); } catch (e) { }
+    try { render(); } catch (e) { }
+  }
+  try { window.__msDrain = smsDrain; } catch (e) { }
+
+  function smsSamplesText() {
+    var out = ['نماذج رسايل — مصاريفي', 'اتجمعت: ' + arTime(Date.now()), ''];
+    out.push('== مش متأكد (' + S.sms.uncertain.length + ') ==');
+    S.sms.uncertain.slice(0, 20).forEach(function (u, i) {
+      out.push('[' + (i + 1) + '] ' + (u.sender || '—') + ' · ' + smsWhen(u.ts));
+      out.push(u.body || '');
+      out.push('');
+    });
+    out.push('== آخر المسجل (' + Math.min(10, S.sms.log.length) + ') ==');
+    S.sms.log.slice(0, 10).forEach(function (l, i) {
+      out.push('[' + (i + 1) + '] ' + (l.sender || '—') + ' · ' + smsWhen(l.ts) + ' · ' + num(l.amount) + ' · ' + (l.dir === 'in' ? 'داخل' : 'خارج'));
+      out.push(l.body || '');
+      out.push('');
+    });
+    return out.join('\n');
+  }
+  function smsShare() {
+    var txt = smsSamplesText();
+    try {
+      if (window.MsNative && window.MsNative.shareText) { window.MsNative.shareText('نماذج رسايل مصاريفي', txt); return; }
+    } catch (e) { }
+    try {
+      var blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'masareef-sms-samples.txt';
+      document.body.appendChild(a); a.click(); a.remove();
+      toast('اتنزّل ملف النماذج');
+    } catch (e) { toast('مش قادر أجهز الملف'); }
+  }
+
+  function smsTeachSheet(id) {
+    var u = null;
+    for (var i = 0; i < S.sms.uncertain.length; i++) if (S.sms.uncertain[i].id === id) u = S.sms.uncertain[i];
+    if (!u) return;
+    var r = u.parsed || smsParse(u.sender, u.body, u.ts);
+    var wopts = S.wallets.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('');
+    openSheet('<h3>علّمني الرسالة دي</h3>' +
+      '<div class="field"><label>نص الرسالة</label><div class="hint" style="margin:0">' + esc(u.body) + '</div></div>' +
+      '<div class="field"><label>المبلغ</label><input id="smsAmt" type="text" inputmode="decimal" value="' + (r.amount ? String(r.amount) : '') + '"></div>' +
+      '<div class="field"><label>الاتجاه</label><select id="smsDir"><option value="in"' + (r.direction === 'in' ? ' selected' : '') + '>داخل (فلوس جت)</option><option value="out"' + (r.direction === 'out' ? ' selected' : '') + '>خارج (فلوس خرجت)</option></select></div>' +
+      '<div class="field"><label>الخزنة</label><select id="smsWal">' + wopts + '</select></div>' +
+      '<div class="field"><label>كلمة مميزة (هتتعلمها للرسايل الجاية)</label><input id="smsKw" type="text" value="' + esc(smsKeyword(u.body)) + '"></div>' +
+      '<button class="btn" id="smsSave">سجّل واتعلم</button>');
+    document.getElementById('smsSave').addEventListener('click', function () {
+      var amt = Number(String(document.getElementById('smsAmt').value).replace(/,/g, '')) || 0;
+      var dir = document.getElementById('smsDir').value === 'out' ? 'out' : 'in';
+      var wid = document.getElementById('smsWal').value;
+      var kw = String(document.getElementById('smsKw').value || '').trim();
+      if (!(amt > 0)) { toast('اكتب مبلغ صح'); return; }
+      if (!wid) { toast('اختار خزنة'); return; }
+      if (kw.length >= 2) { S.sms.rules.push({ kw: kw, dir: dir, wallet: wid, at: Date.now() }); if (S.sms.rules.length > 50) S.sms.rules.shift(); }
+      var tx = { id: uid(), type: dir, cat: dir === 'in' ? 'تحويل وارد' : 'تحويل صادر', wallet: wid, date: smsDate(u.ts), amount: amt, note: 'من رسالة (اتعلمتها)', created: Date.now(), auto: 1 };
+      S.txs.push(tx);
+      S.sms.log.unshift({ id: uid(), at: Date.now(), sender: u.sender, body: u.body, ts: u.ts, amount: amt, dir: dir, from: '', to: '', provider: '', ref: '', txIds: [tx.id], moveIds: [], undone: false, taught: true });
+      S.sms.uncertain = S.sms.uncertain.filter(function (x) { return x.id !== id; });
+      closeSheet(); save('تعليم رسالة'); render(); toast('اتسجلت واتعلمت القاعدة');
+    });
+  }
+  function smsKeyword(body) {
+    var t = smsNorm(body).replace(/\d+/g, ' ').replace(/[^\u0621-\u064Aa-zA-Z\s]/g, ' ').split(/\s+/).filter(function (w) { return w.length >= 4; });
+    t.sort(function (a, b) { return b.length - a.length; });
+    return t[0] || '';
+  }
+  function smsDismiss(id) {
+    S.sms.uncertain = S.sms.uncertain.filter(function (x) { return x.id !== id; });
+    save('تجاهل رسالة'); render();
+  }
+
+  function smsHTML() {
+    var hasNative = !!(window.MsNative && window.MsNative.pending);
+    var granted = true;
+    try { granted = hasNative ? !!window.MsNative.smsGranted() : false; } catch (e) { granted = false; }
+    var log = S.sms.log || [], unc = S.sms.uncertain || [];
+    var logHTML = log.length ? log.slice(0, 50).map(function (l) {
+      return '<div class="tx">' +
+        '<span class="ic ' + (l.dir === 'in' ? 'in' : 'out') + '">' + (l.dir === 'in' ? ICON.in : ICON.out) + '</span>' +
+        '<div class="b" style="flex:1;min-width:0"><b>' + (l.dir === 'in' ? 'داخل' : 'خارج') + ' · ' + esc(l.walletName || '') + (l.taught ? ' · اتعلمتها' : '') + '</b>' +
+          '<span>' + esc((l.sender || '') + ' · ' + smsWhen(l.ts)) + '</span></div>' +
+        '<span style="display:flex;align-items:center;gap:6px">' +
+          '<span class="amt ' + (l.dir === 'in' ? 'pos' : 'neg') + '">' + money(l.amount) + '</span>' +
+          (l.undone ? '<span class="hint">اتشال</span>' : '<button class="icon-btn" style="width:34px;height:34px;border-radius:10px" data-act="smsUndo" data-id="' + l.id + '" aria-label="تراجع">↺</button>') +
+        '</span></div>';
+    }).join('') : '<p class="empty-plain">لسه مفيش تحويل اتسجل من رسالة.</p>';
+    var uncHTML = unc.length ? unc.slice(0, 30).map(function (u) {
+      return '<div class="due-card"><div class="due-top"><b>' + esc(u.sender || 'مرسل غير معروف') + '</b><span class="due-sub">' + esc(smsWhen(u.ts)) + '</span></div>' +
+        '<div class="due-sub" style="margin:6px 0">' + esc(u.body) + '</div>' +
+        ((u.parsed && u.parsed.reasons && u.parsed.reasons.length) ? '<div class="due-meta"><span>' + esc(u.parsed.reasons.join(' · ')) + '</span></div>' : '') +
+        '<div class="due-actions"><button class="btn-mini" data-act="smsTeach" data-id="' + u.id + '" style="background:var(--green);color:#fff;border-color:var(--green)">علّمني</button>' +
+        '<button class="btn-mini" data-act="smsDismiss" data-id="' + u.id + '">تجاهل</button></div></div>';
+    }).join('') : '<p class="empty-plain">مفيش رسايل محتاجة مراجعة.</p>';
+    var nums = (S.sms.mine || []).map(function (n) {
+      var w = S.sms.map[String(n).replace(/[^0-9]/g, '')] ? walletById(S.sms.map[String(n).replace(/[^0-9]/g, '')]) : null;
+      return '<div class="row"><span class="nm"><b class="num">' + esc(n) + '</b><span>' + (w ? esc(w.name) : 'مش مربوط بخزنة') + '</span></span>' +
+        '<button class="icon-btn" style="width:32px;height:32px;border-radius:10px" data-act="smsDelNum" data-num="' + esc(n) + '">✕</button></div>';
+    }).join('');
+
+    return brandBar() + topRowHTML() +
+      '<div class="page-head"><h1>تحويلات من الرسايل</h1><span class="spacer"></span>' +
+        '<button class="pill-btn" data-act="smsShare">ابعت نماذج</button></div>' +
+      '<section class="card">' +
+        '<div class="row"><span class="nm"><b>تسجيل تلقائي</b><span>التحويل المفهوم بيتسجل على طول من غير تأكيد</span></span>' +
+          '<label class="switch-row" style="margin:0"><input type="checkbox" data-act="smsToggleAuto"' + (S.sms.auto ? ' checked' : '') + '></label></div>' +
+        '<div class="row"><span class="nm"><b>الميزة شغالة</b><span>بتقرا رسايل المحافظ والبنوك بس</span></span>' +
+          '<label class="switch-row" style="margin:0"><input type="checkbox" data-act="smsToggleOn"' + (S.sms.on ? ' checked' : '') + '></label></div>' +
+        (hasNative
+          ? (granted ? '<p class="hint" style="color:var(--green-d)">صلاحية الرسايل ممنوحة ✓</p>'
+                     : '<button class="btn-mini wide" data-act="smsAskPerm" style="background:var(--red);color:#fff">اسمح بقراءة الرسايل</button>')
+          : '<p class="hint">الميزة دي شغالة في نسخة الأندرويد بس — افتحها من التطبيق المثبّت.</p>') +
+        '<button class="btn-mini wide" data-act="smsNotif" style="margin-top:8px">تفعيل قراءة إشعارات المحافظ (اختياري)</button>' +
+      '</section>' +
+      '<div class="hr-line"></div>' +
+      '<h2 style="font-size:18px;margin:8px 0 4px">مش متأكد <span class="hint">(' + unc.length + ')</span></h2>' +
+      '<p class="hint" style="margin:0 2px 6px">رسايل مش مفهومة — مفيش أي خصم فيها.</p>' + uncHTML +
+      '<div class="hr-line"></div>' +
+      '<h2 style="font-size:18px;margin:8px 0 4px">السجل <span class="hint">(' + log.length + ')</span></h2>' +
+      '<p class="hint" style="margin:0 2px 6px">كل تحويل اتسجل تلقائي — تقدر تشيله في أي وقت.</p>' + logHTML +
+      '<div class="hr-line"></div>' +
+      '<h2 style="font-size:18px;margin:8px 0 4px">أرقامي</h2>' +
+      '<p class="hint" style="margin:0 2px 6px">الرقم اللي بيوصلك عليه التحويل — عشان التطبيق يعرف الخزنة.</p>' + (nums || '<p class="empty-plain">مفيش أرقام.</p>') +
+      '<div class="inline-add" style="margin-top:8px"><input id="smsNum" type="text" inputmode="tel" placeholder="01xxxxxxxxx"><select id="smsNumWal" style="max-width:45%">' +
+        S.wallets.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('') +
+      '</select><button class="btn-mini" data-act="smsAddNum" style="background:var(--green);color:#fff">ضيف</button></div>';
   }
 
   function settingsHTML() {
@@ -5347,6 +5662,37 @@ if ('serviceWorker' in navigator) {
       ui.view = 'txs'; render(); window.scrollTo(0, 0);
     } else if (act === 'goOwes') {
       ui.view = 'owes'; render(); window.scrollTo(0, 0);
+    } else if (act === 'goSms') {
+      ui.view = 'sms'; render(); window.scrollTo(0, 0);
+    } else if (act === 'smsUndo') {
+      smsUndo(el.dataset.id);
+    } else if (act === 'smsTeach') {
+      smsTeachSheet(el.dataset.id);
+    } else if (act === 'smsDismiss') {
+      smsDismiss(el.dataset.id);
+    } else if (act === 'smsShare') {
+      smsShare();
+    } else if (act === 'smsToggleAuto') {
+      S.sms.auto = !!el.checked; save('تسجيل تلقائي'); render();
+    } else if (act === 'smsToggleOn') {
+      S.sms.on = !!el.checked; save('تشغيل الميزة'); render();
+    } else if (act === 'smsAskPerm') {
+      try { if (window.MsNative && window.MsNative.askSms) window.MsNative.askSms(); } catch (e) { }
+      toast('وافق على صلاحية الرسايل');
+    } else if (act === 'smsNotif') {
+      try { if (window.MsNative && window.MsNative.openNotifSettings) window.MsNative.openNotifSettings(); } catch (e) { }
+    } else if (act === 'smsAddNum') {
+      var nv = String((document.getElementById('smsNum') || {}).value || '').replace(/[^0-9]/g, '');
+      var nw = (document.getElementById('smsNumWal') || {}).value || '';
+      if (nv.length < 10) { toast('اكتب رقم صح'); return; }
+      if (S.sms.mine.indexOf(nv) < 0) S.sms.mine.push(nv);
+      if (nw) S.sms.map[nv] = nw;
+      save('رقم جديد'); render(); toast('اتضاف');
+    } else if (act === 'smsDelNum') {
+      var dn = String(el.dataset.num || '');
+      S.sms.mine = S.sms.mine.filter(function (x) { return x !== dn; });
+      delete S.sms.map[dn.replace(/[^0-9]/g, '')];
+      save('مسح رقم'); render();
     } else if (act === 'goDues') {
       ui.view = 'dues'; render(); window.scrollTo(0, 0);
     } else if (act === 'insMode') {
@@ -7644,7 +7990,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-20-70';
+  var APP_V = '2026-12-21-71';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
