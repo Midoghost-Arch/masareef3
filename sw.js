@@ -1,5 +1,5 @@
-/* مصاريفي — service worker: يخلي التطبيق يفتح أوفلاين ويجيب أي تحديث جديد أول ما النت يبقى موجود */
-const CACHE = 'masareef3-2026-12-21-78';
+/* مصاريفي — service worker: فتح فوري من الكاش + تحديث في الخلفية */
+const CACHE = 'masareef3-2026-12-21-79';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './favicon-32.png'];
 const ROOT_PATHS = ['/masareef3/', '/masareef3/index.html'];
 
@@ -15,18 +15,20 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      /* بنمسح كاشات مصاريفي بس — كاشات تطبيقات تانية على نفس الدومين ملكنا مش ملكنا */
+      /* بنمسح كاشات مصاريفي بس — كاشات تطبيقات تانية على نفس الدومين مش بتاعتنا */
       .then(keys => Promise.all(keys.filter(k => k.indexOf('masareef3-') === 0 && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
-/* نتأكد إن الرد بتاع التطبيق نفسه مش صفحة تانية قبل ما نخزنه كواجهة التطبيق */
+/* نتأكد إن الرد بتاع التطبيق نفسه مش صفحة خطأ قبل ما نخزنه كواجهة — من غير ما نقرا ٥٠٠ كيلو كل فتحة */
 function looksLikeApp(res) {
   if (!res || !res.ok) return Promise.resolve(false);
   const ct = res.headers.get('content-type') || '';
   if (ct.indexOf('text/html') < 0) return Promise.resolve(false);
-  return res.clone().text().then(t => t.indexOf('masareef.v1') > -1 || t.indexOf('id="lock"') > -1).catch(() => false);
+  const len = Number(res.headers.get('content-length') || 0);
+  if (len > 0) return Promise.resolve(len > 50000);
+  return res.clone().text().then(t => t.indexOf('masareef.v1') > -1).catch(() => false);
 }
 
 self.addEventListener('fetch', e => {
@@ -37,19 +39,25 @@ self.addEventListener('fetch', e => {
   if (url.pathname.indexOf('version.json') > -1) return; /* ملف النسخة لازم ييجي من النت دايمًا */
   if (url.pathname.indexOf('/hasba/') > -1) return; /* الحاسبة تطبيق تاني — متتدخلش في كاش التطبيق */
 
-  /* صفحات: نجيب من النت الأول (عشان أي تحديث يوصل)، ولو مفيش نت نفتح من الكاش */
+  /* صفحات: من الكاش فورًا (فتح في أقل من ثانية) والتحديث في الخلفية للفتحة الجاية */
   if (req.mode === 'navigate') {
     const isRoot = ROOT_PATHS.indexOf(url.pathname) > -1;
     e.respondWith((async () => {
-      try {
-        const res = await fetch(req, { cache: 'reload' });
-        /* بنخزن الواجهة بس لو الطلب على جذر التطبيق والرد فعلاً هو التطبيق */
-        if (isRoot && await looksLikeApp(res)) {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => Promise.all([c.put('./index.html', copy.clone()), c.put('./', copy)])).catch(() => { });
-        }
+      let cached = null;
+      if (isRoot) {
+        try { cached = (await caches.match('./index.html')) || (await caches.match('./')); } catch (err) { cached = null; }
+      }
+      const netPromise = fetch(req).then(async res => {
+        try {
+          if (isRoot && await looksLikeApp(res)) {
+            const copy = res.clone();
+            caches.open(CACHE).then(c => Promise.all([c.put('./index.html', copy.clone()), c.put('./', copy)])).catch(() => { });
+          }
+        } catch (err) { }
         return res;
-      } catch (err) {
+      });
+      if (cached) { netPromise.catch(() => { }); return cached; }
+      try { return await netPromise; } catch (err) {
         const shell = (await caches.match('./')) || (await caches.match('./index.html'));
         return shell || Response.error();
       }

@@ -774,6 +774,7 @@ if ('serviceWorker' in navigator) {
 </head>
 
 <body>
+<div id="msBoot" style="position:fixed;inset:0;z-index:9998;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:system-ui,Tahoma,sans-serif;direction:rtl"><div style="width:64px;height:64px;border-radius:18px;background:#00a86b;display:grid;place-items:center;color:#fff;font-size:28px;font-weight:800">م</div><div style="font-size:15px;color:#5b6b64">مصاريفي — بيحمّل…</div></div>
 <div id="app" dir="rtl" lang="ar">
   <div id="verBadge">v</div>
 
@@ -4047,6 +4048,8 @@ if ('serviceWorker' in navigator) {
       line('صلاحية الرسايل', d.smsGranted ? 'ممنوحة ✓' : 'مرفوضة ✗', !!d.smsGranted) +
       line('مستقبل الرسايل مسجل', d.receiverDeclared ? 'مسجل ✓' : 'مش مسجل ✗', !!d.receiverDeclared) +
       line('رسايل في الطابور', d.queue, null) +
+      line('اتسجل من الرسايل', (S.sms.log || []).length, null) +
+      line('محتاج مراجعة', (S.sms.uncertain || []).length, null) +
       line('صلاحية قراءة الصندوق', d.readSmsGranted ? 'ممنوحة ✓' : 'مرفوضة ✗', d.readSmsGranted === undefined ? null : !!d.readSmsGranted) +
       line('قراءة الرسايل القديمة', smsBackfillLine(d), null) +
       line('آخر مرة الـreceiver اشتغل', smsAgo(d.lastFire), null) +
@@ -4061,7 +4064,7 @@ if ('serviceWorker' in navigator) {
       '</section>';
   }
 
-  var smsShow = { unc: 12, log: 15 };
+  var smsShow = { unc: 20, log: 20 };
   function smsHTML() {
     var hasNative = !!(window.MsNative && window.MsNative.pending) || smsBridge.ok;
     if (!hasNative) smsDetectBridge();
@@ -4080,6 +4083,25 @@ if ('serviceWorker' in navigator) {
              '<button class="icon-btn" style="width:34px;height:34px;border-radius:10px" data-act="smsUndo" data-id="' + l.id + '" aria-label="تراجع">↺</button>')) +
         '</span></div>';
     }).join('') : '<p class="empty-plain">لسه مفيش تحويل اتسجل من رسالة.</p>';
+    /* لو فيه مجموعة رسايل كبيرة من مُرسِل واحد مش معروف — زرار ربط واحد بدل ما يدوس على كل رسالة */
+    var uncGroups = (function () {
+      var g = {}, out = [];
+      (unc || []).forEach(function (u) {
+        if (smsProviderSender(u.sender) || smsSenderWallet(u.sender)) return;
+        var k = smsSenderKey(u.sender);
+        if (!k) return;
+        if (!g[k]) { g[k] = { key: k, sender: u.sender || k, n: 0 }; out.push(g[k]); }
+        g[k].n++;
+      });
+      out.sort(function (a, b) { return b.n - a.n; });
+      return out.filter(function (x) { return x.n >= 3; });
+    })();
+    var uncBanner = uncGroups.map(function (g) {
+      return '<div class="card" style="margin-bottom:10px;background:#fff3cd">' +
+        '<div class="row" style="margin:0"><span class="nm"><b>' + g.n + ' رسالة من ' + esc(g.sender) + '</b>' +
+        '<span>اربط المُرسِل بخزنة مرة واحدة — كل رسايله هتتسجل لوحدها</span></span>' +
+        '<button class="btn-mini" data-act="smsBind" data-key="' + esc(g.key) + '" style="background:var(--green);color:#fff;border-color:var(--green)">اربط</button></div></div>';
+    }).join('');
     var uncHTML = unc.length ? unc.slice(0, smsShow.unc).map(function (u) {
       return '<div class="due-card"><div class="due-top"><b>' + esc(u.sender || 'مرسل غير معروف') + '</b><span class="due-sub">' + esc(smsWhen(u.ts)) + '</span></div>' +
         '<div class="due-sub" style="margin:6px 0">' + esc(u.body) + '</div>' +
@@ -4124,7 +4146,7 @@ if ('serviceWorker' in navigator) {
       '</section>' +
       '<div class="hr-line"></div>' +
       '<h2 style="font-size:18px;margin:8px 0 4px">مش متأكد <span class="hint">(' + unc.length + ')</span></h2>' +
-      '<p class="hint" style="margin:0 2px 6px">رسايل مش مفهومة — مفيش أي خصم فيها.</p>' + uncHTML +
+      '<p class="hint" style="margin:0 2px 6px">رسايل مش مفهومة — مفيش أي خصم فيها.</p>' + uncBanner + uncHTML +
       (unc.length > smsShow.unc ? '<button class="btn-ghost" data-act="smsMore" data-what="unc" style="margin-top:6px">شوف الباقي (' + (unc.length - smsShow.unc) + ')</button>' : '') +
       '<div class="hr-line"></div>' +
       '<h2 style="font-size:18px;margin:8px 0 4px">السجل <span class="hint">(' + log.length + ')</span></h2>' +
@@ -6121,7 +6143,7 @@ if ('serviceWorker' in navigator) {
       ui.view = 'sms'; render(); window.scrollTo(0, 0);
     } else if (act === 'smsMore') {
       var w2 = el.dataset.what === 'log' ? 'log' : 'unc';
-      smsShow[w2] += (w2 === 'unc' ? 24 : 30);
+      smsShow[w2] += 20;
       render();
     } else if (act === 'smsFlip') {
       smsFlip(el.dataset.id);
@@ -8478,7 +8500,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-21-78';
+  var APP_V = '2026-12-21-79';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -8563,6 +8585,7 @@ if ('serviceWorker' in navigator) {
     var vb0 = document.getElementById('verBadge');
     if (vb0) vb0.textContent = 'v' + shortVer();
   } catch (e) { }
+  try { var _b0 = document.getElementById('msBoot'); if (_b0) _b0.style.display = 'none'; } catch (e) { }
   showLock();
   render();
   window.__msBooted = true;
