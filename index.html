@@ -3421,6 +3421,11 @@ if ('serviceWorker' in navigator) {
     { id: 'we', re: /\bwe\b|we[\s-]?pay|المصريه للاتصالات/i, name: 'WE Pay', words: /we pay|\bwe\b/i },
     { id: 'bank', re: /cib|nbe|banque|qnb|aaib|alexbank|adib|hsbc|faisal|credit|بنك|مصرف/i, name: 'بنك', words: /بنك|مصرف|bank/i }
   ];
+  function smsProviderSender(sender) {
+    var a = smsNorm(sender);
+    for (var i = 0; i < SMS_PROVIDERS.length; i++) if (SMS_PROVIDERS[i].re.test(a)) return SMS_PROVIDERS[i];
+    return null;
+  }
   function smsProvider(sender, body) {
     var a = smsNorm(sender), b = smsNorm(body);
     for (var i = 0; i < SMS_PROVIDERS.length; i++) if (SMS_PROVIDERS[i].re.test(a)) return SMS_PROVIDERS[i];
@@ -3515,17 +3520,15 @@ if ('serviceWorker' in navigator) {
         for (var i = 0; i < S.wallets.length; i++) if (pv.words.test(S.wallets[i].name)) return S.wallets[i];
       }
     }
-    if (S.wallets.length === 1) return S.wallets[0];
-    return null;
+    return null;   /* ممنوع التخمين: لو مش مربوط برقم ولا اسم مزود → مراجعة */
   }
 
-  function smsPost(r, raw) {
+  function smsPost(r, raw, w) {
     var date = smsDate(raw.ts);
     var rec = { id: uid(), at: Date.now(), sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(),
                 amount: r.amount, dir: r.direction, from: r.from || '', to: r.to || '',
                 provider: r.providerName || '', ref: r.ref || '', txIds: [], moveIds: [], undone: false };
-    var w = smsWallet(r, r.direction);
-    if (!w) { rec.reason = 'مش عارف الخزنة'; return { rec: rec, ok: false }; }
+    if (!w) { rec.reason = 'الخزنة مش متحددة'; return { rec: rec, ok: false }; }
     var note = 'رسالة ' + (r.providerName || 'تحويل') + (r.direction === 'in' ? ' من ' + (r.from || '—') : ' إلى ' + (r.to || '—'));
     var tx = { id: uid(), type: r.direction, cat: r.direction === 'in' ? 'تحويل وارد' : 'تحويل صادر', wallet: w.id, date: date, amount: r.amount, note: note, created: Date.now(), auto: 1 };
     S.txs.push(tx); rec.txIds.push(tx.id); rec.walletName = w.name;
@@ -3550,10 +3553,14 @@ if ('serviceWorker' in navigator) {
     S.sms.seen.push(id); if (S.sms.seen.length > 800) S.sms.seen.shift();
     var r = smsParse(raw.sender, raw.body, raw.ts);
     if (r.kind === 'otp') { saveQuiet(); return; }
-    if (r.ok && S.sms.auto) {
-      var res = smsPost(r, raw);
+    var senderKnown = !!smsProviderSender(raw.sender);
+    var w = r.ok ? smsWallet(r, r.direction) : null;
+    if (!senderKnown) r.reasons.push('المرسل مش معروف');
+    if (r.ok && !w) r.reasons.push('الخزنة مش متحددة');
+    if (r.ok && S.sms.auto && senderKnown && w) {
+      var res = smsPost(r, raw, w);
       if (res.ok) { S.sms.log.unshift(res.rec); if (S.sms.log.length > 200) S.sms.log.pop(); }
-      else { r.reasons.push(res.rec.reason || 'مش عارف الخزنة'); S.sms.uncertain.unshift({ id: id, sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(), parsed: r, at: Date.now() }); }
+      else { r.reasons.push(res.rec.reason || 'الخزنة مش متحددة'); S.sms.uncertain.unshift({ id: id, sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(), parsed: r, at: Date.now() }); }
     } else {
       S.sms.uncertain.unshift({ id: id, sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(), parsed: r, at: Date.now() });
     }
@@ -3572,27 +3579,62 @@ if ('serviceWorker' in navigator) {
   }
   try { window.__msDrain = smsDrain; } catch (e) { }
 
-  function smsSamplesText() {
-    var out = ['نماذج رسايل — مصاريفي', 'اتجمعت: ' + arTime(Date.now()), ''];
-    out.push('== مش متأكد (' + S.sms.uncertain.length + ') ==');
-    S.sms.uncertain.slice(0, 20).forEach(function (u, i) {
-      out.push('[' + (i + 1) + '] ' + (u.sender || '—') + ' · ' + smsWhen(u.ts));
-      out.push(u.body || '');
-      out.push('');
+  /* تقنيع الأرقام والمراجع قبل أي مشاركة */
+  function smsMaskText(t) {
+    var out = String(t == null ? '' : t);
+    /* ١) أرقام الموبايل — بحدود عشان ما تمسكش جزء من رقم أطول */
+    out = out.replace(/(^|\D)((?:\+?20)?0?1[0125]\d{8})(?!\d)/g, function (_, pre, num) {
+      var d = num.replace(/\D/g, '');
+      return pre + d.slice(0, 3) + '********';
     });
-    out.push('== آخر المسجل (' + Math.min(10, S.sms.log.length) + ') ==');
-    S.sms.log.slice(0, 10).forEach(function (l, i) {
-      out.push('[' + (i + 1) + '] ' + (l.sender || '—') + ' · ' + smsWhen(l.ts) + ' · ' + num(l.amount) + ' · ' + (l.dir === 'in' ? 'داخل' : 'خارج'));
-      out.push(l.body || '');
-      out.push('');
+    /* ٢) الباقي الطويل (كروت/مراجع) */
+    out = out.replace(/\d{9,}/g, function (m) { return m.slice(0, 2) + '****' + m.slice(-2); });
+    /* ٣) أي توكن لاتيني/رقمي طويل */
+    out = out.replace(/\b[A-Za-z0-9]{10,}\b/g, function (m) { return m.slice(0, 2) + '****' + m.slice(-2); });
+    return out;
+  }
+  var smsPreview = [];
+  function smsCandidates() {
+    var out = [];
+    (S.sms.uncertain || []).slice(0, 20).forEach(function (u) {
+      if (smsIsOtp(u.body)) return;
+      out.push({ id: 'u:' + u.id, src: 'مش متأكد', sender: u.sender, ts: u.ts, body: u.body });
     });
-    return out.join('\n');
+    (S.sms.log || []).slice(0, 10).forEach(function (l) {
+      if (smsIsOtp(l.body)) return;
+      out.push({ id: 'l:' + l.id, src: 'مسجلة', sender: l.sender, ts: l.ts, body: l.body });
+    });
+    return out;
   }
   function smsShare() {
-    var txt = smsSamplesText();
-    try {
-      if (window.MsNative && window.MsNative.shareText) { window.MsNative.shareText('نماذج رسايل مصاريفي', txt); return; }
-    } catch (e) { }
+    smsPreview = smsCandidates();
+    if (!smsPreview.length) { toast('مفيش رسايل تبعت'); return; }
+    var html = '<h3>هتبعت إيه بالظبط؟</h3>' +
+      '<p class="hint" style="margin-top:0">شيل علامة أي رسالة مش عايز تبعتها. الأرقام والمراجع متقنّعة، ورسايل الأكواد مش داخلة أصلًا.</p>';
+    smsPreview.forEach(function (c, i) {
+      html += '<label class="row" style="align-items:flex-start;gap:8px;margin:6px 0">' +
+        '<input type="checkbox" class="smsPick" data-i="' + i + '" checked style="margin-top:4px">' +
+        '<span class="nm" style="flex:1"><b>' + esc(c.src) + ' · ' + esc(c.sender || '—') + ' · ' + esc(arTime(c.ts)) + '</b>' +
+        '<span style="white-space:pre-wrap">' + esc(smsMaskText(c.body)) + '</span></span></label>';
+    });
+    html += '<button class="btn" id="smsSendNow">ابعت الرسايل المختارة</button>';
+    openSheet(html);
+    document.getElementById('smsSendNow').addEventListener('click', smsShareGo);
+  }
+  function smsShareGo() {
+    var picked = [];
+    var boxes = document.querySelectorAll('.smsPick');
+    for (var i = 0; i < boxes.length; i++) if (boxes[i].checked) picked.push(smsPreview[Number(boxes[i].getAttribute('data-i'))]);
+    if (!picked.length) { toast('اختار رسالة على الأقل'); return; }
+    var lines = ['نماذج رسايل — مصاريفي', 'اتجمعت: ' + arTime(Date.now()), ''];
+    picked.forEach(function (c, i) {
+      lines.push('[' + (i + 1) + '] ' + c.src + ' · ' + (c.sender || '—') + ' · ' + arTime(c.ts));
+      lines.push(smsMaskText(c.body));
+      lines.push('');
+    });
+    var txt = lines.join('\n');
+    closeSheet();
+    try { if (window.MsNative && window.MsNative.shareText) { window.MsNative.shareText('نماذج رسايل مصاريفي', txt); return; } } catch (e) { }
     try {
       var blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
       var a = document.createElement('a');
@@ -7990,7 +8032,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-21-71';
+  var APP_V = '2026-12-21-72';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
