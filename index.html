@@ -3683,8 +3683,77 @@ if ('serviceWorker' in navigator) {
     save('تجاهل رسالة'); render();
   }
 
+  var smsBridge = { ok: false, inApp: false, tries: 0, done: false };
+  function smsDetectBridge() {
+    try {
+      var ua = navigator.userAgent || '';
+      smsBridge.inApp = /; wv\)/.test(ua) || (/Android/.test(ua) && /Version\/4\.0/.test(ua));
+    } catch (e) { }
+    smsBridge.ok = !!(window.MsNative && window.MsNative.pending);
+    if (smsBridge.ok) { smsBridge.done = true; return; }
+    if (smsBridge.tries < 24) {
+      smsBridge.tries++;
+      setTimeout(function () {
+        smsDetectBridge();
+        try { if (ui && ui.view === 'sms') render(); } catch (e) { }
+      }, 250);
+    } else smsBridge.done = true;
+  }
+  try { smsDetectBridge(); } catch (e) { }
+
+  function smsAppVer() {
+    try {
+      var m = String(navigator.userAgent || '').match(/Masareef\/([0-9.]+) \((\d+)\)/);
+      return m ? (m[1] + ' (vc' + m[2] + ')') : '';
+    } catch (e) { return ''; }
+  }
+  function smsDiag() {
+    try { return (window.MsNative && window.MsNative.diag) ? JSON.parse(window.MsNative.diag()) : null; } catch (e) { return null; }
+  }
+  function smsAgo(ts) {
+    if (!ts) return 'ولا مرة';
+    var m = Math.round((Date.now() - ts) / 60000);
+    if (m < 1) return 'دلوقتي';
+    if (m < 60) return 'قبل ' + m + ' دقيقة';
+    var h = Math.round(m / 60);
+    if (h < 24) return 'قبل ' + h + ' ساعة';
+    return 'قبل ' + Math.round(h / 24) + ' يوم';
+  }
+  function smsDiagHTML() {
+    var d = smsDiag();
+    if (!d) return '<section class="card"><div class="card-head"><h2>تشخيص الرسايل</h2></div>' +
+      '<div class="row"><span class="nm"><b>جوه تطبيق أندرويد؟</b></span><span class="val">' + (smsBridge.inApp ? 'أيوه' : 'لأ — متصفح') + '</span></div>' +
+      '<div class="row"><span class="nm"><b>نسخة التطبيق</b></span><span class="val">' + esc(smsAppVer() || 'مش معروفة') + '</span></div>' +
+      '<div class="row"><span class="nm"><b>الجسر (MsNative)</b></span><span class="val" style="color:var(--red)">مش موجود ✗</span></div>' +
+      '<p class="hint" style="margin:8px 2px 0">' + (smsBridge.inApp
+        ? 'الصفحة شغالة جوه التطبيق لكن الجسر مش ظاهر — النسخة المثبتة قديمة (قبل 1.6) أو التثبيت ما كملش.'
+        : 'افتح الشاشة دي من التطبيق المثبّت، مش من المتصفح.') + '</p></section>';
+    function line(k, v, ok) {
+      return '<div class="row"><span class="nm"><b>' + k + '</b></span><span class="val" style="color:' + (ok === false ? 'var(--red)' : ok === true ? 'var(--green-d)' : 'var(--ink)') + '">' + esc(String(v)) + '</span></div>';
+    }
+    var info = String(d.lastInfo || '').split('|');
+    return '<section class="card"><div class="card-head"><h2>تشخيص الرسايل</h2><span class="spacer"></span>' +
+        '<button class="chip-btn" data-act="smsDiagRefresh">تحديث</button></div>' +
+      line('الجسر', d.pkg ? 'شغال ✓' : 'مش شغال', !!d.pkg) +
+      line('نسخة التطبيق', (d.vn ? d.vn + ' (vc' + d.vc + ')' : smsAppVer() || '—'), null) +
+      line('صلاحية الرسايل', d.smsGranted ? 'ممنوحة ✓' : 'مرفوضة ✗', !!d.smsGranted) +
+      line('مستقبل الرسايل مسجل', d.receiverDeclared ? 'مسجل ✓' : 'مش مسجل ✗', !!d.receiverDeclared) +
+      line('رسايل في الطابور', d.queue, null) +
+      line('آخر مرة الـreceiver اشتغل', smsAgo(d.lastFire), null) +
+      (info[0] ? line('آخر نتيجة', info[0] + (info[1] === 'true' ? ' ✓ ' : ' ✗ ') + (info[2] || ''), info[1] === 'true') : '') +
+      line('إشعارات المحافظ', d.notifEnabled ? 'مفعّلة' : 'مش مفعّلة', null) +
+      line('أندرويد', 'SDK ' + d.sdk, null) +
+      '<div class="btn-row" style="margin-top:10px">' +
+        '<button class="btn-mini" data-act="smsDiagTest" style="background:var(--green);color:#fff">اختبار: حقن رسالة</button>' +
+        '<button class="btn-mini" data-act="smsOpenSettings">إعدادات التطبيق</button>' +
+      '</div>' +
+      '<p class="hint" style="margin:8px 2px 0">الاختبار بيحط رسالة تجريبية في الطابور ويمشي في نفس المسار لحد الواجهة — لو ظهرت في «السجل» يبقى الطابور والجسر والتحليل شغالين، والمشكلة في وصول الرسالة نفسها (الصلاحية أو مستقبل الرسايل).</p>' +
+      '</section>';
+  }
+
   function smsHTML() {
-    var hasNative = !!(window.MsNative && window.MsNative.pending);
+    var hasNative = !!(window.MsNative && window.MsNative.pending) || smsBridge.ok;
+    if (!hasNative) smsDetectBridge();
     var granted = true;
     try { granted = hasNative ? !!window.MsNative.smsGranted() : false; } catch (e) { granted = false; }
     var log = S.sms.log || [], unc = S.sms.uncertain || [];
@@ -3714,6 +3783,7 @@ if ('serviceWorker' in navigator) {
     return brandBar() + topRowHTML() +
       '<div class="page-head"><h1>تحويلات من الرسايل</h1><span class="spacer"></span>' +
         '<button class="pill-btn" data-act="smsShare">ابعت نماذج</button></div>' +
+      smsDiagHTML() +
       '<section class="card">' +
         '<div class="row"><span class="nm"><b>تسجيل تلقائي</b><span>التحويل المفهوم بيتسجل على طول من غير تأكيد</span></span>' +
           '<label class="switch-row" style="margin:0"><input type="checkbox" data-act="smsToggleAuto"' + (S.sms.auto ? ' checked' : '') + '></label></div>' +
@@ -3722,7 +3792,9 @@ if ('serviceWorker' in navigator) {
         (hasNative
           ? (granted ? '<p class="hint" style="color:var(--green-d)">صلاحية الرسايل ممنوحة ✓</p>'
                      : '<button class="btn-mini wide" data-act="smsAskPerm" style="background:var(--red);color:#fff">اسمح بقراءة الرسايل</button>')
-          : '<p class="hint">الميزة دي شغالة في نسخة الأندرويد بس — افتحها من التطبيق المثبّت.</p>') +
+          : (smsBridge.inApp
+              ? '<p class="hint" style="color:var(--red)"><b>إنت جوه التطبيق، بس الجسر مش موجود</b> — يعني النسخة المثبتة قديمة ومفيهاش قراءة الرسايل. ثبّت آخر نسخة من التطبيق (بياناتك مش هتتأثر).</p>'
+              : '<p class="hint">الميزة دي شغالة في نسخة الأندرويد بس — افتحها من التطبيق المثبّت.</p>')) +
         '<button class="btn-mini wide" data-act="smsNotif" style="margin-top:8px">تفعيل قراءة إشعارات المحافظ (اختياري)</button>' +
       '</section>' +
       '<div class="hr-line"></div>' +
@@ -5723,6 +5795,17 @@ if ('serviceWorker' in navigator) {
       smsDismiss(el.dataset.id);
     } else if (act === 'smsShare') {
       smsShare();
+    } else if (act === 'smsDiagRefresh') {
+      render();
+    } else if (act === 'smsDiagTest') {
+      try {
+        if (!(window.MsNative && window.MsNative.testSms)) { toast('الجسر مش موجود'); return; }
+        window.MsNative.testSms('InstaPay', 'تم تحويل مبلغ 7 جنيه من 01098765432 إلى 01011112222. رقم العملية 11223344');
+        setTimeout(function () { try { smsDrain(); } catch (e) { } render(); }, 400);
+        toast('اتبعتت رسالة اختبار — شوف السجل');
+      } catch (e) { toast('الاختبار مش متاح'); }
+    } else if (act === 'smsOpenSettings') {
+      try { if (window.MsNative && window.MsNative.openAppSettings) window.MsNative.openAppSettings(); } catch (e) { toast('مش متاح'); }
     } else if (act === 'smsToggleAuto') {
       S.sms.auto = !!el.checked; save('تسجيل تلقائي'); render();
     } else if (act === 'smsToggleOn') {
@@ -8040,7 +8123,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-21-73';
+  var APP_V = '2026-12-21-74';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
