@@ -5166,11 +5166,12 @@ if ('serviceWorker' in navigator) {
     }, 250);
   }
 
-  function openImportPaste() {
+  function openImportPaste(prefill, errText) {
     openSheet(
       '<h3>الصق نسختك</h3>' +
-      '<p class="hint" style="margin-top:0;font-size:14px">في نسخة كروم: الإعدادات ← «انسخ كل بياناتي» (هينسخ النص). هنا: دوس «لصق» جوه المربع، أو دوس مطوّل في المربع واختار «لصق»، وبعدين «استرجع».</p>' +
-      '<textarea id="impPaste" dir="ltr" autocomplete="off" spellcheck="false" placeholder="{&quot;v&quot;:2, ...}" style="width:100%;min-height:170px;border:1.5px solid var(--green);border-radius:14px;padding:10px;font-family:monospace;font-size:12px"></textarea>' +
+      '<p class="hint" style="margin-top:0;font-size:14px">من التطبيق القديم: الإعدادات ← «نسخة احتياطية» ← «اعرض النص» ← انسخ الكل. هنا: «لصق من الحافظة» وبعدين «استرجع النسخة».</p>' +
+      (errText ? '<p style="color:var(--red);font-weight:700;margin:0 0 10px">' + esc(errText) + '</p>' : '') +
+      '<textarea id="impPaste" dir="ltr" autocomplete="off" spellcheck="false" placeholder="{&quot;v&quot;:2, ...}" style="width:100%;min-height:170px;border:1.5px solid var(--green);border-radius:14px;padding:10px;font-family:monospace;font-size:12px">' + esc(prefill || '') + '</textarea>' +
       '<div class="btn-row" style="margin-top:10px">' +
         '<button class="btn-ghost" id="impPasteClip">لصق من الحافظة</button>' +
       '</div>' +
@@ -5179,16 +5180,21 @@ if ('serviceWorker' in navigator) {
     );
     var ta = document.getElementById('impPaste');
     if (ta) { try { ta.focus(); } catch (e) { } }
+    function putClip(t) {
+      t = String(t || '');
+      if (!t.trim()) { toast('الحافظة فاضية — انسخ النص من التطبيق القديم الأول'); return false; }
+      if (ta) ta.value = t;
+      toast('اتلصق — دوس «استرجع النسخة»');
+      return true;
+    }
     var cb = document.getElementById('impPasteClip');
     if (cb) cb.addEventListener('click', function () {
       try {
+        if (window.MsNative && window.MsNative.readClipboard) { putClip(window.MsNative.readClipboard()); return; }
+      } catch (e) { }
+      try {
         if (!navigator.clipboard || !navigator.clipboard.readText) { toast('دوس مطوّل في المربع واختار «لصق»'); return; }
-        navigator.clipboard.readText().then(function (t) {
-          t = String(t || '');
-          if (!t.trim()) { toast('الحافظة فاضية — انسخ من كروم الأول'); return; }
-          if (ta) ta.value = t;
-          toast('اتلصق — دوس «استرجع النسخة»');
-        }, function () { toast('مقدرتش أقرا الحافظة — دوس مطوّل في المربع واختار «لصق»'); });
+        navigator.clipboard.readText().then(putClip, function () { toast('مقدرتش أقرا الحافظة — دوس مطوّل في المربع واختار «لصق»'); });
       } catch (e) { toast('دوس مطوّل في المربع واختار «لصق»'); }
     });
     var btn = document.getElementById('impPasteOk');
@@ -5196,8 +5202,9 @@ if ('serviceWorker' in navigator) {
       var el = document.getElementById('impPaste');
       var v = String((el && el.value) || '').trim();
       if (!v) { toast('المربع فاضي — الصق النص الأول'); return; }
-      closeSheet();
-      importBackupText(v);
+      var chk = parseBackup(v);
+      if (chk.err) { openImportPaste(v, chk.err); return; }
+      importBackupText(v);   /* بيستبدل الشيت بتأكيد — من غير closeSheet عشان ما يرجعش في الهيستوري */
     });
     var fb = document.getElementById('impPasteFile');
     if (fb) fb.addEventListener('click', function () { closeSheet(); try { startImport(); } catch (e) { } });
@@ -5256,6 +5263,8 @@ if ('serviceWorker' in navigator) {
     var parsed;
     try { parsed = JSON.parse(t); } catch (e) { return { err: 'النص مش JSON صحيح (ممكن يكون اتقص)' }; }
     if (!parsed || typeof parsed !== 'object') return { err: 'النص مش نسخة من التطبيق' };
+    if ((!parsed.wallets || !parsed.txs) && parsed.state && typeof parsed.state === 'object') parsed = parsed.state;
+    if ((!parsed.wallets || !parsed.txs) && parsed.data && typeof parsed.data === 'object') parsed = parsed.data;
     if (!parsed.wallets || !parsed.txs) return { err: 'النص ناقص: مفيش خزائن أو حركات' };
     return { ok: parsed };
   }
@@ -5943,8 +5952,7 @@ if ('serviceWorker' in navigator) {
     } else if (act === 'backupImport') {
       startImport();
     } else if (act === 'importPaste') {
-      try { closeSheet(); } catch (e) { }
-      startPasteFlow();
+      openImportPaste();
     } else if (act === 'copyGemKey') {
       copyGemKey();
     } else if (act === 'backup') {
@@ -8032,7 +8040,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-21-72';
+  var APP_V = '2026-12-21-73';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
