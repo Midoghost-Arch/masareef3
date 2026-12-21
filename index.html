@@ -212,12 +212,13 @@ select.f{appearance:none;background:#fff;border:1px solid var(--line);border-rad
 .sheet-bg{position:absolute;inset:0;background:rgba(15,31,26,.42)}
 .sheet{
   position:relative;width:100%;max-width:560px;background:#fff;border-radius:24px 24px 0 0;
-  padding:10px 16px calc(18px + env(safe-area-inset-bottom));max-height:92dvh;overflow:auto;
+  padding:10px 16px calc(20px + env(safe-area-inset-bottom));max-height:88dvh;overflow:auto;scroll-padding-bottom:90px;
   animation:up .22s ease-out;box-shadow:0 -8px 30px rgba(15,31,26,.16)
 }
 @keyframes up{from{transform:translateY(28px);opacity:.6}to{transform:none;opacity:1}}
 .grab{width:44px;height:5px;border-radius:99px;background:#e2e9e6;margin:2px auto 12px}
 .sheet h3{margin:0 0 14px;font-size:18px;font-weight:800}
+.sheet-actions{position:sticky;bottom:-2px;background:#fff;padding:10px 0 calc(10px + env(safe-area-inset-bottom));margin-top:4px;box-shadow:0 -8px 14px rgba(255,255,255,.9)}
 .field{margin-bottom:13px}
 .field label{display:block;font-size:13px;font-weight:700;color:var(--muted);margin-bottom:6px}
 .field input,.field textarea,.field select{
@@ -236,6 +237,8 @@ select.f{appearance:none;background:#fff;border:1px solid var(--line);border-rad
 .btn-primary{width:100%;height:56px;border-radius:16px;background:var(--green);color:#fff;font-size:17px;font-weight:800;box-shadow:0 8px 18px rgba(0,168,107,.26)}
 .btn-primary:disabled{opacity:.45;box-shadow:none}
 .btn-danger{width:100%;height:50px;border-radius:14px;background:var(--red-l);color:var(--red);font-weight:800;font-size:15px}
+.btn{display:block;width:100%;height:50px;border-radius:14px;background:var(--green);color:#fff;font-weight:800;font-size:15.5px;border:0;cursor:pointer;box-shadow:0 8px 18px rgba(0,168,107,.22)}
+.btn:active{transform:translateY(1px)}
 .btn-ghost{width:100%;height:50px;border-radius:14px;background:#f2f6f4;color:#40534b;font-weight:700;font-size:15px}
 .btn-row{display:flex;gap:9px;margin-top:6px}
 .btn-row>*{flex:1}
@@ -3450,8 +3453,8 @@ if ('serviceWorker' in navigator) {
     return null;
   }
   function smsDir(t) {
-    var out = /(تم\s*(خصم|سحب)|خصم|سحب|دفعت|تم\s*الدفع|مدفوع|حولت|debit|withdraw|sent|paid)/i.test(t);
-    var inn = /(استلمت|تم\s*(استلام|اضافه|ايداع)|ايداع|اضيف|دخل|وصل|credit|received|deposit)/i.test(t);
+    var out = /(تم\s*(خصم|سحب|تحويل)|خصم|سحب|دفعت|تم\s*الدفع|مدفوع|حولت|بتحويل|debit|withdraw|sent|paid)/i.test(t);
+    var inn = /(استلمت|تم\s*(استلام|اضافه|ايداع)|ايداع|اضيف|دخل|وصل|credit|received|deposit|استلم)/i.test(t);
     if (out && !inn) return 'out';
     if (inn && !out) return 'in';
     return null;
@@ -3475,7 +3478,7 @@ if ('serviceWorker' in navigator) {
   }
   function smsParse(sender, body, ts) {
     var t = smsNorm(body);
-    var r = { ok: false, kind: 'unknown', provider: '', providerName: '', amount: null, currency: '', direction: null,
+    var r = { ok: false, kind: 'unknown', provider: '', providerName: '', amount: null, currency: '', direction: null, dirGuess: false,
               from: '', to: '', phones: [], ref: '', balance: null, sender: String(sender || ''), body: String(body || ''), ts: ts || Date.now(), reasons: [] };
     if (smsIsOtp(body)) { r.kind = 'otp'; return r; }
     var p = smsProvider(sender, body);
@@ -3491,15 +3494,26 @@ if ('serviceWorker' in navigator) {
     if (r.phones.length >= 2) { r.from = r.phones[0]; r.to = r.phones[1]; }
     else if (r.phones.length === 1) { if (r.direction === 'out') r.from = r.phones[0]; else if (r.direction === 'in') r.to = r.phones[0]; }
     if (mask) { if (r.direction === 'out' && !r.from) r.from = mask; if (r.direction === 'in' && !r.to) r.to = mask; }
-    /* أرقام محمود بتحسم الاتجاه */
+    /* صيغة «تم تحويل مبلغ X جنيه من A إلى B» — صادر، إلا لو فيها كلمة استلام */
+    if (!r.direction && r.phones.length >= 2) {
+      if (/(استلمت|تم\s*استلام|حسابك|اضيف|ايداع)/i.test(t)) r.direction = 'in';
+      else if (/(تم\s*تحويل|حولت|بتحويل)/i.test(t)) { r.direction = 'out'; r.dirGuess = true; }
+    }
+    /* أرقام محمود بتحسم الاتجاه — وأكيد من غير تخمين */
     var mine = smsMineNums();
     if (mine.length) {
       var fn = String(r.from).replace(/[^0-9]/g, ''), tn = String(r.to).replace(/[^0-9]/g, '');
       var fm = fn && mine.indexOf(fn) > -1, tm = tn && mine.indexOf(tn) > -1;
-      if (fm && !tm) r.direction = 'out';
-      else if (tm && !fm) r.direction = 'in';
+      if (fm && !tm) { r.direction = 'out'; r.dirGuess = false; }
+      else if (tm && !fm) { r.direction = 'in'; r.dirGuess = false; }
     }
     r.ok = !!(r.amount && r.direction);
+    /* اتجاه اتحدد من صيغة الرسالة بس، ومفيش رقم من أرقامه فيها → محتاج تأكيد بضغطة */
+    if (r.phones.length >= 2 && r.direction) {
+      var _mn = smsMineNums();
+      var _f = String(r.from).replace(/[^0-9]/g, ''), _t2 = String(r.to).replace(/[^0-9]/g, '');
+      if (!_mn.length || (_mn.indexOf(_f) < 0 && _mn.indexOf(_t2) < 0)) r.dirGuess = true;
+    }
     r.kind = r.ok ? 'transfer' : 'uncertain';
     return r;
   }
@@ -3507,6 +3521,15 @@ if ('serviceWorker' in navigator) {
     var str = smsNorm(sender) + '|' + smsNorm(body) + '|' + String(ts || 0), h = 5381;
     for (var i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
     return 'q' + h.toString(36) + '_' + str.length;
+  }
+  /* رسايل العروض والدعاية — بتترمي خالص ومش بتزحم «مش متأكد» */
+  var SMS_PROMO = /(عرض|عروض|خصومات|تخفيضات|تخفيض|باقه|باقات|اشترك|اشتراك|جيجا|ميجا|دقايق مجانيه|رصيد مجاني|هديه|مجانا|مجانًا|كاش باك|كاشباك|نقاط|استبدل|مسابقه|اربح|فائز|فرصه|لفتره محدوده|عروض حصريه|سعر خاص|وفر|توفير|promo|offer|discount|unsubscribe|الغاء الاشتراك|للالغاء|لإلغاء|كود الخصم|استفيد|احصل على|اضغط|سارع|بسرعه|دلوقتي|حمل التطبيق)/i;
+  var SMS_REAL = /(تم\s*(تحويل|خصم|سحب|استلام|ايداع|اضافه)|رقم\s*العمليه|رصيدك\s*(الحالي|المتاح|الجديد)|transaction|تم\s*الدفع|حواله)/i;
+  function smsIsSpam(body) {
+    var t = smsNorm(body);
+    if (!SMS_PROMO.test(t)) return false;
+    if (SMS_REAL.test(t)) return false;   /* فيها علامة عملية حقيقية → مش دعاية */
+    return true;
   }
   function smsDate(ts) { var d = new Date(ts || Date.now()); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   function smsWhen(ts) { var d = new Date(ts || Date.now()); return arTime(ts); }
@@ -3545,7 +3568,7 @@ if ('serviceWorker' in navigator) {
   function smsPost(r, raw, w) {
     var date = smsDate(raw.ts);
     var rec = { id: uid(), at: Date.now(), sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(),
-                amount: r.amount, dir: r.direction, from: r.from || '', to: r.to || '',
+                amount: r.amount, dir: r.direction, from: r.from || '', to: r.to || '', dirGuess: !!r.dirGuess,
                 provider: r.providerName || '', ref: r.ref || '', txIds: [], moveIds: [], undone: false };
     if (!w) { rec.reason = 'الخزنة مش متحددة'; return { rec: rec, ok: false }; }
     var note = 'رسالة ' + (r.providerName || 'تحويل') + (r.direction === 'in' ? ' من ' + (r.from || '—') : ' إلى ' + (r.to || '—'));
@@ -3562,6 +3585,46 @@ if ('serviceWorker' in navigator) {
     (rec.moveIds || []).forEach(function (mid) { S.moves = S.moves.filter(function (m) { return m.id !== mid; }); });
     rec.undone = true;
     save('تراجع عن تحويل'); render(); toast('اتشال — الأرصدة رجعت زي ما كانت');
+  }
+
+  /* الاتجاه اللي اتحدد من صيغة الرسالة بس — ضغطة واحدة تعكسه */
+  function smsFlip(id) {
+    var rec = null;
+    for (var i = 0; i < (S.sms.log || []).length; i++) if (S.sms.log[i].id === id) rec = S.sms.log[i];
+    if (!rec || rec.undone) return;
+    var nd = rec.dir === 'in' ? 'out' : 'in';
+    rec.dir = nd; rec.dirGuess = false;
+    (rec.txIds || []).forEach(function (tid) {
+      for (var j = 0; j < S.txs.length; j++) if (S.txs[j].id === tid) {
+        S.txs[j].type = nd;
+        S.txs[j].cat = nd === 'in' ? 'تحويل وارد' : 'تحويل صادر';
+        S.txs[j].note = 'رسالة ' + (rec.provider || rec.sender || 'تحويل') + (nd === 'in' ? ' من ' + (rec.from || '—') : ' إلى ' + (rec.to || '—'));
+      }
+    });
+    save('عكس اتجاه'); render(); toast('اتعكس الاتجاه');
+  }
+
+  /* أقرب قاعدة متعلَّمة للنص (أطول كلمة مميزة تفوز) */
+  function smsRuleMatch(body) {
+    var t = smsLc(body), best = null;
+    (S.sms.rules || []).forEach(function (r) {
+      if (!r || !r.kw || String(r.kw).length < 2) return;
+      if (t.indexOf(smsLc(r.kw)) < 0) return;
+      if (!best || String(r.kw).length > String(best.kw).length) best = r;
+    });
+    return best;
+  }
+  /* تحليل + قواعد + خزنة + «المرسل معروف؟» في مكان واحد */
+  function smsResolve(sender, body, ts) {
+    var r = smsParse(sender, body, ts);
+    var rule = smsRuleMatch(body);
+    if (rule && (rule.dir === 'in' || rule.dir === 'out')) { r.direction = rule.dir; r.dirGuess = false; }
+    r.ok = !!(r.amount && r.direction);
+    var w = null;
+    if (rule && rule.wallet) w = walletById(rule.wallet);
+    if (!w && r.ok) w = smsWallet(r, r.direction, sender);
+    var known = !!smsProviderSender(sender) || !!smsSenderWallet(sender) || !!rule;
+    return { r: r, w: w, known: known, rule: rule };
   }
 
   function smsHandle(raw) {
@@ -3584,11 +3647,10 @@ if ('serviceWorker' in navigator) {
     }
     S.sms.seen.push(id); if (S.sms.seen.length > 800) S.sms.seen.shift();
     if (dDup) { saveQuiet(); return; }
-    var r = smsParse(raw.sender, raw.body, raw.ts);
+    if (smsIsSpam(raw.body)) { saveQuiet(); return; }
+    var _res = smsResolve(raw.sender, raw.body, raw.ts);
+    var r = _res.r, w = _res.w, senderKnown = _res.known;
     if (r.kind === 'otp') { saveQuiet(); return; }
-    var senderBound = !!smsSenderWallet(raw.sender);
-    var senderKnown = !!smsProviderSender(raw.sender) || senderBound;
-    var w = r.ok ? smsWallet(r, r.direction, raw.sender) : null;
     if (!senderKnown) r.reasons.push('المرسل مش معروف');
     if (r.ok && !w) r.reasons.push('الخزنة مش متحددة');
     if (r.ok && S.sms.auto && senderKnown && w) {
@@ -3681,32 +3743,52 @@ if ('serviceWorker' in navigator) {
     } catch (e) { toast('مش قادر أجهز الملف'); }
   }
 
+  /* اتجاه مقترح من أرقام المستخدم: «من» رقمه = صادر، «إلى» رقمه = داخل، غير كده مش محدد */
+  function smsGuessDir(body) {
+    var t = smsNorm(body), mine = smsMineNums(), ph = smsPhones(t);
+    if (!mine.length || ph.length < 2) return '';
+    var a = ph[0], b = ph[1], am = mine.indexOf(a) > -1, bm = mine.indexOf(b) > -1;
+    if (am && !bm) return 'out';
+    if (bm && !am) return 'in';
+    return '';
+  }
   function smsTeachSheet(id) {
     var u = null;
     for (var i = 0; i < S.sms.uncertain.length; i++) if (S.sms.uncertain[i].id === id) u = S.sms.uncertain[i];
     if (!u) return;
-    var r = u.parsed || smsParse(u.sender, u.body, u.ts);
+    var r = smsParse(u.sender, u.body, u.ts);
+    var gd = smsGuessDir(u.body);
     var wopts = S.wallets.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('');
     openSheet('<h3>علّمني الرسالة دي</h3>' +
-      '<div class="field"><label>نص الرسالة</label><div class="hint" style="margin:0">' + esc(u.body) + '</div></div>' +
+      '<div class="field"><label>نص الرسالة</label><div class="hint" style="margin:0;white-space:pre-wrap">' + esc(u.body) + '</div></div>' +
       '<div class="field"><label>المبلغ</label><input id="smsAmt" type="text" inputmode="decimal" value="' + (r.amount ? String(r.amount) : '') + '"></div>' +
-      '<div class="field"><label>الاتجاه</label><select id="smsDir"><option value="in"' + (r.direction === 'in' ? ' selected' : '') + '>داخل (فلوس جت)</option><option value="out"' + (r.direction === 'out' ? ' selected' : '') + '>خارج (فلوس خرجت)</option></select></div>' +
+      '<div class="field"><label>الاتجاه</label><select id="smsDir">' +
+        '<option value=""' + (gd ? '' : ' selected') + '>مش محدد</option>' +
+        '<option value="in"' + (gd === 'in' ? ' selected' : '') + '>داخل (فلوس جت)</option>' +
+        '<option value="out"' + (gd === 'out' ? ' selected' : '') + '>خارج (فلوس خرجت)</option>' +
+      '</select>' +
+      '<p class="hint" style="margin:6px 0 0">' + (gd ? 'الافتراضي جاي من أرقامك — غيّره لو مش مظبوط.' : 'مش عارف اتجاهها من الرسالة — اختاره بنفسك.') + '</p></div>' +
       '<div class="field"><label>الخزنة</label><select id="smsWal">' + wopts + '</select></div>' +
       '<div class="field"><label>كلمة مميزة (هتتعلمها للرسايل الجاية)</label><input id="smsKw" type="text" value="' + esc(smsKeyword(u.body)) + '"></div>' +
-      '<button class="btn" id="smsSave">سجّل واتعلم</button>');
+      '<div class="sheet-actions"><button class="btn" id="smsSave">سجّل واتعلم</button>' +
+      '<button class="btn-ghost" id="smsCancel" style="width:100%;margin-top:8px">إلغاء</button></div>');
+    document.getElementById('smsCancel').addEventListener('click', function () { closeSheet(); });
     document.getElementById('smsSave').addEventListener('click', function () {
       var amt = Number(String(document.getElementById('smsAmt').value).replace(/,/g, '')) || 0;
-      var dir = document.getElementById('smsDir').value === 'out' ? 'out' : 'in';
+      var dirSel = document.getElementById('smsDir').value;
       var wid = document.getElementById('smsWal').value;
       var kw = String(document.getElementById('smsKw').value || '').trim();
       if (!(amt > 0)) { toast('اكتب مبلغ صح'); return; }
+      if (dirSel !== 'in' && dirSel !== 'out') { toast('اختار الاتجاه الأول'); return; }
       if (!wid) { toast('اختار خزنة'); return; }
+      var dir = dirSel;
       if (kw.length >= 2) { S.sms.rules.push({ kw: kw, dir: dir, wallet: wid, at: Date.now() }); if (S.sms.rules.length > 50) S.sms.rules.shift(); }
       var tx = { id: uid(), type: dir, cat: dir === 'in' ? 'تحويل وارد' : 'تحويل صادر', wallet: wid, date: smsDate(u.ts), amount: amt, note: 'من رسالة (اتعلمتها)', created: Date.now(), auto: 1 };
       S.txs.push(tx);
       S.sms.log.unshift({ id: uid(), at: Date.now(), sender: u.sender, body: u.body, ts: u.ts, amount: amt, dir: dir, from: '', to: '', provider: '', ref: '', txIds: [tx.id], moveIds: [], undone: false, taught: true });
       S.sms.uncertain = S.sms.uncertain.filter(function (x) { return x.id !== id; });
-      closeSheet(); save('تعليم رسالة'); render(); toast('اتسجلت واتعلمت القاعدة');
+      closeSheet(); save('تعليم رسالة'); render();
+      toast(kw.length >= 2 ? 'اتسجلت — وأي رسالة زيها هتتسجل لوحدها' : 'اتسجلت');
     });
   }
   /* ربط المُرسِل بخزنة — مرة واحدة، وبعدها رسايله بتتمشي لوحدها */
@@ -3778,6 +3860,40 @@ if ('serviceWorker' in navigator) {
     delete S.sms.senders[key];
     save('فك ربط مرسل'); render(); toast('اتفك الربط');
   }
+  /* مرة واحدة بعد التحديث: نشيل الدعاية والمكرر، ونعيد تحليل الباقي بالقواعد الجديدة */
+  function smsMigrate() {
+    if ((S.sms.rev || 1) >= 3) return;
+    var keep = [], seen = {}, logged = 0;
+    (S.sms.uncertain || []).forEach(function (u) {
+      if (!u || !u.body) return;
+      if (smsIsSpam(u.body)) return;
+      var k = smsNorm(u.sender) + '|' + smsNorm(u.body);
+      if (seen[k]) return;
+      seen[k] = 1;
+      var _m = smsResolve(u.sender, u.body, u.ts);
+      var r = _m.r, w = _m.w, known = _m.known;
+      if (r.kind === 'otp') return;
+      if (r.ok && known && w && S.sms.auto) {
+        var rec = { id: uid(), at: Date.now(), sender: u.sender || '', body: u.body || '', ts: u.ts || Date.now(),
+                    amount: r.amount, dir: r.direction, from: r.from || '', to: r.to || '', dirGuess: !!r.dirGuess,
+                    provider: r.providerName || '', ref: r.ref || '', txIds: [], moveIds: [], undone: false };
+        var tx = { id: uid(), type: r.direction, cat: r.direction === 'in' ? 'تحويل وارد' : 'تحويل صادر', wallet: w.id,
+                   date: smsDate(u.ts), amount: r.amount,
+                   note: 'رسالة ' + (r.providerName || u.sender || 'تحويل') + (r.direction === 'in' ? ' من ' + (r.from || '—') : ' إلى ' + (r.to || '—')),
+                   created: Date.now(), auto: 1 };
+        S.txs.push(tx); rec.txIds.push(tx.id); rec.walletName = w.name;
+        S.sms.log.unshift(rec); logged++;
+        return;
+      }
+      u.parsed = r; keep.push(u);
+    });
+    while (S.sms.log.length > 200) S.sms.log.pop();
+    S.sms.uncertain = keep.slice(0, 60);
+    S.sms.rev = 3;
+    try { saveQuiet(); } catch (e) { }
+    return logged;
+  }
+
   function smsKeyword(body) {
     var t = smsNorm(body).replace(/\d+/g, ' ').replace(/[^\u0621-\u064Aa-zA-Z\s]/g, ' ').split(/\s+/).filter(function (w) { return w.length >= 4; });
     t.sort(function (a, b) { return b.length - a.length; });
@@ -3883,7 +3999,9 @@ if ('serviceWorker' in navigator) {
           '<span>' + esc((l.sender || '') + ' · ' + smsWhen(l.ts)) + '</span></div>' +
         '<span style="display:flex;align-items:center;gap:6px">' +
           '<span class="amt ' + (l.dir === 'in' ? 'pos' : 'neg') + '">' + money(l.amount) + '</span>' +
-          (l.undone ? '<span class="hint">اتشال</span>' : '<button class="icon-btn" style="width:34px;height:34px;border-radius:10px" data-act="smsUndo" data-id="' + l.id + '" aria-label="تراجع">↺</button>') +
+          (l.undone ? '<span class="hint">اتشال</span>' :
+            ((l.dirGuess ? '<button class="btn-mini" data-act="smsFlip" data-id="' + l.id + '" style="font-size:12px;padding:4px 8px">اعكس</button>' : '') +
+             '<button class="icon-btn" style="width:34px;height:34px;border-radius:10px" data-act="smsUndo" data-id="' + l.id + '" aria-label="تراجع">↺</button>')) +
         '</span></div>';
     }).join('') : '<p class="empty-plain">لسه مفيش تحويل اتسجل من رسالة.</p>';
     var uncHTML = unc.length ? unc.slice(0, 30).map(function (u) {
@@ -3938,7 +4056,10 @@ if ('serviceWorker' in navigator) {
       '<h2 style="font-size:18px;margin:8px 0 4px">مرسلين مربوطين <span class="hint">(' + boundKeys.length + ')</span></h2>' +
       '<p class="hint" style="margin:0 2px 6px">مُرسِلين اتربطوا بخزنة مرة واحدة — رسايلهم بتتسجل لوحدها.</p>' + (boundHTML || '<p class="empty-plain">مفيش مرسلين مربوطين.</p>') +
       '<h2 style="font-size:18px;margin:8px 0 4px">أرقامي</h2>' +
-      '<p class="hint" style="margin:0 2px 6px">الرقم اللي بيوصلك عليه التحويل — عشان التطبيق يعرف الخزنة.</p>' + (nums || '<p class="empty-plain">مفيش أرقام.</p>') +
+      '<p class="hint" style="margin:0 2px 6px">الرقم اللي بيوصلك عليه التحويل — عشان التطبيق يعرف الخزنة.</p>' +
+      (!(S.sms.mine || []).length && !(S.profile && S.profile.phone)
+        ? '<p class="hint" style="color:#7a5c05;background:#fff3cd;padding:8px;border-radius:10px">ضيف رقمك هنا — بكده الاتجاه بيتحدد من الرسالة نفسها من غير أي تخمين.</p>' : '') +
+      (nums || '<p class="empty-plain">مفيش أرقام.</p>') +
       '<div class="inline-add" style="margin-top:8px"><input id="smsNum" type="text" inputmode="tel" placeholder="01xxxxxxxxx"><select id="smsNumWal" style="max-width:45%">' +
         S.wallets.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join('') +
       '</select><button class="btn-mini" data-act="smsAddNum" style="background:var(--green);color:#fff">ضيف</button></div>';
@@ -5920,6 +6041,8 @@ if ('serviceWorker' in navigator) {
       ui.view = 'owes'; render(); window.scrollTo(0, 0);
     } else if (act === 'goSms') {
       ui.view = 'sms'; render(); window.scrollTo(0, 0);
+    } else if (act === 'smsFlip') {
+      smsFlip(el.dataset.id);
     } else if (act === 'smsUndo') {
       smsUndo(el.dataset.id);
     } else if (act === 'smsTeach') {
@@ -8273,7 +8396,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-21-75';
+  var APP_V = '2026-12-21-77';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
@@ -8358,6 +8481,7 @@ if ('serviceWorker' in navigator) {
     var vb0 = document.getElementById('verBadge');
     if (vb0) vb0.textContent = 'v' + shortVer();
   } catch (e) { }
+  try { smsMigrate(); } catch (e) { }
   showLock();
   render();
 })();
