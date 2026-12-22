@@ -1,5 +1,5 @@
 /* مصاريفي — service worker: فتح فوري من الكاش + تحديث في الخلفية */
-const CACHE = 'masareef3-2026-12-21-79';
+const CACHE = 'masareef3-2026-12-22-80';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './favicon-32.png'];
 const ROOT_PATHS = ['/masareef3/', '/masareef3/index.html'];
 

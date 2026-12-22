@@ -3533,7 +3533,7 @@ if ('serviceWorker' in navigator) {
     return out;
   }
   function smsMask(t) { var m = t.match(/(\*{2,}\d{3,4}|\d{4}\s*\*{2,}\s*\d{2,4}|x{2,}\d{3,4})/i); return m ? m[1].replace(/\s+/g, '') : ''; }
-  function smsRef(t) { var m = t.match(/(?:رقم\s*العمليه|رقم\s*المرجع|المرجع|مرجع|ref(?:erence)?|transaction\s*(?:id|no)?)\D{0,12}([A-Za-z0-9\-]{4,})/i); return m ? m[1] : ''; }
+  function smsRef(t) { t = smsNorm(t); var m = t.match(/(?:رقم\s*العمليه|رقم\s*المرجع|المرجع|مرجع|ref(?:erence)?|transaction\s*(?:id|no)?)\D{0,12}([A-Za-z0-9\-]{4,})/i); return m ? m[1] : ''; }
   function smsBalance(t) { var m = t.match(new RegExp('(?:رصيدك|الرصيد|رصيد\\s*الحساب|balance)\\D{0,20}(\\d[\\d,\\.]*)\\s*' + SMS_CUR + '?', 'i')); if (!m) return null; var v = smsToNum(m[1]); return isFinite(v) ? v : null; }
   function smsMineNums() {
     var out = (S.sms.mine || []).slice();
@@ -3696,18 +3696,25 @@ if ('serviceWorker' in navigator) {
     if (!raw || !raw.body) return;
     var id = raw.id || smsFp(raw.sender, raw.body, raw.ts);
     if (S.sms.seen.indexOf(id) > -1) return;
-    /* نفس الرسالة بوقتين مختلفين شوية (اللي وصلت لايف واللي اتقريت من الصندوق) = مكررة */
+    /* منع التكرار بدقة: نفس الرسالة تتسجل مرة واحدة، والمعاملتين المختلفين ما يتسقطوش */
     var dKey = smsNorm(raw.sender) + '|' + smsNorm(raw.body);
     var dTs = Number(raw.ts) || Date.now();
-    var dDup = false;
+    var dRef = String(smsRef(raw.body) || '');
+    var dDup = false, dTwin = false;
     var dPools = [S.sms.log || [], S.sms.uncertain || []];
-    for (var dpi = 0; dpi < dPools.length && !dDup; dpi++) {
+    for (var dpi = 0; dpi < dPools.length; dpi++) {
       for (var dpj = 0; dpj < dPools[dpi].length; dpj++) {
         var dEx = dPools[dpi][dpj];
         if (!dEx || dEx.undone) continue;
-        if (Math.abs((Number(dEx.ts) || 0) - dTs) > 180000) continue;
-        if (smsNorm(dEx.sender) + '|' + smsNorm(dEx.body) === dKey) { dDup = true; break; }
+        if (smsNorm(dEx.sender) + '|' + smsNorm(dEx.body) !== dKey) continue;
+        var dGap = Math.abs((Number(dEx.ts) || 0) - dTs);
+        var dExRef = String(smsRef(dEx.body) || '');
+        /* نفس الرسالة: نفس الوقت تقريبًا (لايف + صندوق)، أو نفس رقم العملية */
+        if (dGap <= 5000 || (dRef && dExRef && dRef === dExRef)) { dDup = true; break; }
+        /* نفس النص ووقت قريب ومفيش مرجع يفرّقهم → مش بنسقطها، بتروح المراجعة */
+        if (dGap <= 180000 && (!dRef || !dExRef)) dTwin = true;
       }
+      if (dDup) break;
     }
     S.sms.seen.push(id); if (S.sms.seen.length > 800) S.sms.seen.shift();
     if (dDup) { saveQuiet(); return; }
@@ -3717,7 +3724,8 @@ if ('serviceWorker' in navigator) {
     if (r.kind === 'otp') { saveQuiet(); return; }
     if (!senderKnown) r.reasons.push('المرسل مش معروف');
     if (r.ok && !w) r.reasons.push('الخزنة مش متحددة');
-    if (r.ok && S.sms.auto && senderKnown && w) {
+    if (dTwin && r.ok) r.reasons.push('زيها زي رسالة تانية قبليها بشوية — راجعها');
+    if (r.ok && S.sms.auto && senderKnown && w && !dTwin) {
       var res = smsPost(r, raw, w);
       if (res.ok) { S.sms.log.unshift(res.rec); if (S.sms.log.length > 200) S.sms.log.pop(); }
       else { r.reasons.push(res.rec.reason || 'الخزنة مش متحددة'); S.sms.uncertain.unshift({ id: id, sender: raw.sender || '', body: raw.body || '', ts: raw.ts || Date.now(), parsed: r, at: Date.now() }); }
@@ -8500,7 +8508,7 @@ if ('serviceWorker' in navigator) {
   }
 
   /* ---------------- نسخة التطبيق + التحديث المضمون ---------------- */
-  var APP_V = '2026-12-21-79';
+  var APP_V = '2026-12-22-80';
   function msCheckVersion() {
     try {
       var x = new XMLHttpRequest();
